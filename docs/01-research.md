@@ -8,7 +8,7 @@ This is what we learned about ARIS Designer/Architect before building, where it 
 
 - The ARIS Express download [requires signing in and accepting SAG Aris GmbH's licence agreement](https://ariscommunity.com/aris-express/download). Nobody but you can accept that on your behalf.
 - The vendor's published [trial terms (Feb 2026)](https://aris.com/wp-content/uploads/2026/02/Trial-License-Terms-and-Conditions_Feb2026.pdf), clause (c), prohibit to "disassemble, reverse engineer, reverse compile … copy or create derivative works", except where law allows it. We did not find the ARIS Express licence text itself outside the login.
-- Decompiled code would taint this codebase. Behaviour described in public manuals does not.
+- Decompiled code would put this codebase at legal risk. Behaviour described in public manuals does not.
 
 It also turned out to be unnecessary: the vendor publishes the complete Designer help (1,462 topics), Architect help (1,499 topics), the 231-page Method Manual and the XML interchange specification.
 

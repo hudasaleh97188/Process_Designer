@@ -5,7 +5,7 @@
 │ React UI ── commands ──► Repo (full graph in memory)        │
 │     ▲                        │ optimistic transaction       │
 │     └── topic subscriptions ─┤                              │
-│                        SyncClient (WebSocket)               │
+│                        Workspace (WebSocket)                │
 └──────────────────────────────┼──────────────────────────────┘
                                │ tx {ops} / ack / remote tx / presence
 ┌──────────────────────────────┼──────────────── server ──────┐
@@ -38,7 +38,7 @@
 
 **The method is data.** Object types, symbols, connection types and which connection is allowed where are tables in `core/src/method`. Palette, mini toolbar, matrix, checks and AML mapping all read them.
 
-**Commands are described by a schema** (`core/src/commands/registry.ts`) and exposed over REST at `/api/databases/:id/commands`. This is the intended entry point for automation, and later for an agent: same rights, same validation, same undo.
+**Commands are described by a schema** (`core/src/commands/registry.ts`) and listed at `/api/commands` and run over REST at `/api/databases/:id/commands`. This is the intended entry point for automation, and later for an agent: same rights, same validation, same undo.
 
 **Node runs the TypeScript sources directly** in development (type stripping, Node ≥ 22.18). `npm run build` produces a bundled server and static web files.
 
@@ -53,5 +53,7 @@
 
 ## Limits
 
+- `node:sqlite` is still marked experimental in Node 22. The store is one small class (`packages/server/src/store.ts`), so another database can replace it.
+- Changes made without a connection are kept in the open page only. The browser warns before it is closed.
 - One server process per database file. Scaling out needs a shared log (for example Postgres `LISTEN/NOTIFY`).
 - The client holds the whole database. Measured numbers are in [04-test-report.md](04-test-report.md).

@@ -88,6 +88,9 @@ export function Canvas({ modelId }: { modelId: Id }) {
     const across = (lo: number, len: number, room: number, f: number, fl: number) => (len * k < room ? room / 2 - (lo + len / 2) * k : clamp(room / 2 - (f + fl / 2) * k, room - 40 - (lo + len) * k, 40 - lo * k))
     setView({ k, x: down ? across(b.x, b.w, size.w, first.x, first.w) : 40 - b.x * k, y: down ? 40 - b.y * k : across(b.y, b.h, size.h, first.y, first.h) })
   }, [size.w])
+  // A panel that opens or closes leaves the same place in the middle.
+  const width = useRef(0)
+  useLayoutEffect(() => { const by = size.w - width.current; if (width.current && size.w && by) setView(o => (o.k ? { ...o, x: o.x + by / 2 } : o)); if (size.w) width.current = size.w }, [size.w])
   useEffect(() => { if (!reveal || !size.w || !view.k) return; const r = boundsOf(reveal.ids.map(id => byId.get(id)?.rect ?? ws.repo.as('shape', id) ?? boundsOf(edgeById.get(id)?.points.map(p => ({ ...p, w: 1, h: 1 })) ?? [])).filter(x => !!x)); if (r) show(r) }, [reveal?.n, !!size.w])
 
   const glide = useLatest((change: () => void) => {
