@@ -1,6 +1,7 @@
 import { implyRelationships, lineage, reparent } from '../commands/containers.ts'
 import type { Draft } from '../commands/draft.ts'
 import { newId } from '../ids.ts'
+import type { Repo } from '../repo/repo.ts'
 import { containmentRule, symbolOf } from '../method/index.ts'
 import type { Attrs, CxnEntity, CxoEntity, DatabaseDump, Entity, Id, ModelEntity, ObjEntity, OccEntity } from '../types.ts'
 import { isLocalized, nameOf, normalize } from '../util.ts'
@@ -15,6 +16,10 @@ export interface MergeOptions {
   mode: 'merge' | 'copy'
   /** Derive lane membership from positions, for files that do not state it. */
   contain?: boolean
+  /** Replaces attributes and drawings of models by those of the source, as when going back to a version. */
+  exact?: boolean
+  /** `keep` leaves definitions that already exist untouched and only adds missing ones. */
+  definitions?: 'update' | 'keep'
 }
 export interface MergeResult { models: Id[]; added: Record<string, number>; updated: Record<string, number>; groups: Id[] }
 
@@ -57,7 +62,7 @@ export function mergeEntities(d: Draft, src: Entity[], o: MergeOptions): MergeRe
   const upsert = (e: ObjEntity | ModelEntity) => {
     const cur = o.mode === 'merge' ? d.repo.get(e.id) : undefined
     if (cur && cur.kind === e.kind && cur.type === e.type) {
-      const attrs = mergeAttrs(cur.attrs, e.attrs)
+      const attrs = e.kind === 'obj' && o.definitions === 'keep' ? cur.attrs : o.exact ? e.attrs : mergeAttrs(cur.attrs, e.attrs)
       if (JSON.stringify(attrs) !== JSON.stringify(cur.attrs)) { d.patch(cur.id, { attrs }); count(r.updated, e.kind) }
       ids.set(e.id, cur.id)
       return cur.id
@@ -77,7 +82,7 @@ export function mergeEntities(d: Draft, src: Entity[], o: MergeOptions): MergeRe
     if (existed && ids.get(m.id) === m.id) {
       const before = signature(d.repo.occsIn(id), d.repo.cxosIn(id))
       const after = signature(src.filter((e): e is OccEntity => e.kind === 'occ' && e.modelId === m.id), src.filter((e): e is CxoEntity => e.kind === 'cxo' && e.modelId === m.id))
-      if (before === after) { ids.set(`skip:${m.id}`, id); continue }
+      if (before === after && !o.exact) { ids.set(`skip:${m.id}`, id); continue }
       const cxns = new Set(d.repo.cxosIn(id).map(c => c.cxnId))
       d.del(...[...d.repo.occsIn(id), ...d.repo.shapesIn(id)].map(x => x.id))
       // Relationships that were only drawn here come back with the new drawing, if it still contains them.
@@ -92,7 +97,7 @@ export function mergeEntities(d: Draft, src: Entity[], o: MergeOptions): MergeRe
     const s = ids.get(c.src), t = ids.get(c.dst)
     if (!s || !t) continue
     const cur = d.repo.findCxn(s, t, c.type)
-    if (cur) { ids.set(c.id, cur.id); const attrs = mergeAttrs(cur.attrs, c.attrs); if (JSON.stringify(attrs) !== JSON.stringify(cur.attrs)) { d.patch(cur.id, { attrs }); count(r.updated, 'cxn') } continue }
+    if (cur) { ids.set(c.id, cur.id); const attrs = o.exact ? c.attrs : mergeAttrs(cur.attrs, c.attrs); if (JSON.stringify(attrs) !== JSON.stringify(cur.attrs)) { d.patch(cur.id, { attrs }); count(r.updated, 'cxn') } continue }
     const e: CxnEntity = { ...c, id: fresh(c.id), src: s, dst: t }
     d.add(e); ids.set(c.id, e.id); count(r.added, 'cxn')
   }
@@ -145,4 +150,24 @@ export function parseDump(text: string): DatabaseDump {
   const v = JSON.parse(text) as Partial<DatabaseDump>
   if (v?.format !== 'process-designer' || v.version !== 1 || !Array.isArray(v.entities)) throw new Error('This is not a Process Designer file')
   return v as DatabaseDump
+}
+
+/** Models with everything needed to understand them on their own: definitions, relationships, details and folders. */
+export function subsetOf(repo: Repo, modelIds: Iterable<Id>): Entity[] {
+  const out = new Map<Id, Entity>()
+  const put = (e: Entity | undefined) => { if (e) out.set(e.id, e) }
+  const models = [...new Set(modelIds)].map(id => repo.as('model', id)).filter(m => m !== undefined)
+  const defs = new Set<Id>()
+  for (const m of models) {
+    for (const x of repo.occsIn(m.id)) { put(x); defs.add(x.defId) }
+    for (const x of repo.cxosIn(m.id)) { put(x); put(repo.as('cxn', x.cxnId)) }
+    for (const x of repo.shapesIn(m.id)) put(x)
+    for (const x of [...(m.matrix?.rows ?? []), ...(m.matrix?.cols ?? [])]) defs.add(x)
+    put(m)
+  }
+  for (const id of defs) { put(repo.as('obj', id)); for (const c of repo.cxnsFrom(id)) if (defs.has(c.dst)) put(c) }
+  const list = [...out.values()]
+  for (const e of list) if (e.kind === 'obj' || e.kind === 'model') for (const g of repo.groupPath(e.groupId)) put(g)
+  for (const e of list) if (e.kind === 'obj' || e.kind === 'cxn') for (const a of repo.assignmentsOf(e.id)) if (out.has(a.modelId)) put(a)
+  return [...out.values()].filter(e => !(e.kind === 'obj' && e.restricted))
 }

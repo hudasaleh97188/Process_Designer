@@ -61,7 +61,7 @@ export class Builder {
     this.defs.set(key, id)
     return id
   }
-  private libraryFor(type: string): Id { return this.group(LIBRARY[type] ?? 'Library/Other') }
+  private libraryFor(type: string): Id { return this.group(`Main group/${LIBRARY[type] ?? 'Library/Other'}`) }
 
   async model(key: string, s: ModelSpec): Promise<Id> {
     const groupId = this.group(s.group)
