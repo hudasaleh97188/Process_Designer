@@ -1,5 +1,5 @@
-import { lower } from '../lib/text.ts'
-import { useMemo, useState } from 'react'
+import { lower } from '@pd/core'
+import { useMemo, useState, useRef } from 'react'
 import { nameOf, normalize, objectTypes, setAttribute, showDefinition, symbolOf, type Id } from '@pd/core'
 import { label } from '../lib/actions.ts'
 import { useWs } from '../lib/hooks.ts'
@@ -21,7 +21,12 @@ export function NameEditor({ occId, box, scale, seed, onDone }: { occId: Id; box
   }, [text])
   const same = hits[0]?.rank === 0 && !nameOf(def)
   const active = at === -1 && same ? 0 : at
+  // Moving the focus away ends editing a second time; only the first counts.
+  const ended = useRef(false)
+  const cancel = () => { if (!ended.current) { ended.current = true; onDone() } }
   const finish = (next?: 'append', choose = active) => {
+    if (ended.current) return
+    ended.current = true
     const hit = hits[choose]
     if (hit) ws.run(`Used “${label(hit.o)}”`, d => { showDefinition(d, { occId, defId: hit.o.id }); return true })
     else if (text.trim() !== nameOf(def, locale)) ws.run(`Renamed to “${text.trim()}”`, d => { setAttribute(d, { id: def.id, attr: 'name', value: text.trim().replace(/\s*\n\s*/g, ' ') || null }, ws.ctx()); return true })
@@ -35,7 +40,7 @@ export function NameEditor({ occId, box, scale, seed, onDone }: { occId: Id; box
           e.stopPropagation()
           if (e.nativeEvent.isComposing) return
           if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); finish() } else if (e.key === 'Tab') { e.preventDefault(); finish('append') }
-          else if (e.key === 'Escape') { e.preventDefault(); onDone() } else if (e.key === 'ArrowDown' && hits.length) { e.preventDefault(); setAt(Math.min(hits.length - 1, active + 1)) } else if (e.key === 'ArrowUp' && hits.length) { e.preventDefault(); setAt(Math.max(-2, active - 1)) }
+          else if (e.key === 'Escape') { e.preventDefault(); cancel() } else if (e.key === 'ArrowDown' && hits.length) { e.preventDefault(); setAt(Math.min(hits.length - 1, active + 1)) } else if (e.key === 'ArrowUp' && hits.length) { e.preventDefault(); setAt(Math.max(-2, active - 1)) }
         }} />
       {(hits.length > 0 || uses > 1 || !text) && (
         <div className="suggest" onMouseDown={e => e.preventDefault()}>

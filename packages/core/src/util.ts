@@ -42,3 +42,6 @@ export const compareNames = new Intl.Collator(undefined, { numeric: true, sensit
 
 const RTL = /[\u0591-\u07FF\uFB1D-\uFDFD\uFE70-\uFEFC]/
 export const isRtl = (s: string): boolean => RTL.test(s)
+
+/** For the middle of a sentence: “Function” becomes “function”, while “XOR rule” and “BPMN” stay as they are. */
+export const lower = (s: string): string => s.replace(/^\p{Lu}(?=\p{Ll})/u, c => c.toLowerCase())

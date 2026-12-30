@@ -1,0 +1,53 @@
+import { expect, test } from '@playwright/test'
+import { call, connection, find, newDatabase, open, person, saved, stored, symbol } from './helpers.ts'
+
+test('two people see each other’s changes at once', async ({ page, request, browser }) => {
+  const db = await newDatabase(request), sam = await person(browser, request, 'Sam Lee')
+  await open(page, db, 'Check credit limit'); await open(sam.page, db, 'Check credit limit')
+  await expect(page.locator('.topbar')).toContainText('SL'); await expect(sam.page.locator('.topbar')).toContainText('DH')
+  await symbol(page, 'Credit policy').click()
+  const name = page.locator('.inspector').getByLabel('Name', { exact: true })
+  await name.fill('Credit rules'); await name.press('Enter')
+  await expect(symbol(sam.page, 'Credit rules')).toBeVisible()
+  await symbol(sam.page, 'Bad debt ratio').click(); await sam.page.keyboard.press('Delete')
+  await expect(symbol(page, 'Bad debt ratio')).toHaveCount(0)
+  // Undo takes back one's own change only.
+  await sam.page.keyboard.press('Control+z')
+  await expect(symbol(page, 'Bad debt ratio')).toBeVisible(); await expect(symbol(page, 'Credit rules')).toBeVisible()
+  await sam.page.context().close()
+})
+
+test('changes made without a connection are sent afterwards', async ({ page, request, browser }) => {
+  const db = await newDatabase(request), sam = await person(browser, request, 'Kim Park')
+  const line = await connection(page)
+  await open(page, db, 'Objectives for sales'); await open(sam.page, db, 'Organisation chart')
+  line.cut()
+  await expect(page.locator('.sync .sr')).toHaveText('Not connected')
+  const node = page.locator('.canvas .node').first()
+  await node.click()
+  const name = page.locator('.inspector').getByLabel('Name', { exact: true })
+  await name.fill('Named offline'); await name.press('Enter')
+  await expect(symbol(page, 'Named offline')).toBeVisible()
+  await sam.page.locator('.canvas .node').first().click()
+  await sam.page.locator('.inspector').getByLabel('Name', { exact: true }).fill('Named meanwhile'); await sam.page.keyboard.press('Enter'); await saved(sam.page)
+  expect(find(await stored(request, db), 'Named offline')).toHaveLength(0)
+  line.restore()
+  await expect(page.locator('.sync .sr')).toHaveText('Saved', { timeout: 20_000 })
+  const repo = await stored(request, db)
+  expect(find(repo, 'Named offline')).toHaveLength(1); expect(find(repo, 'Named meanwhile')).toHaveLength(1)
+  await sam.page.context().close()
+})
+
+test('rights: readers cannot change anything, people without access see nothing', async ({ page, request, browser }) => {
+  const db = await newDatabase(request, 'sample', 'read'), hidden = await newDatabase(request, 'sample', 'none'), reader = await person(browser, request, 'Alex Roe')
+  await open(reader.page, db, 'Check credit limit')
+  await expect(reader.page.locator('.palette')).toHaveCount(0)
+  await symbol(reader.page, 'Credit policy').click(); await reader.page.keyboard.press('Delete')
+  await expect(symbol(reader.page, 'Credit policy')).toBeVisible()
+  await expect(reader.page.locator('.inspector').getByLabel('Name', { exact: true })).toBeDisabled()
+  const list = await call<{ id: string }[]>(reader.page.request, 'GET', '/databases')
+  expect(list.map(d => d.id)).toContain(db); expect(list.map(d => d.id)).not.toContain(hidden)
+  expect((await reader.page.request.get(`/api/databases/${hidden}/export`)).status()).toBeGreaterThanOrEqual(403)
+  await expect(page).toHaveURL('about:blank')
+  await reader.page.context().close()
+})

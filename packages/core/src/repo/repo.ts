@@ -30,7 +30,9 @@ function keysOf(e: Entity): [IndexName, string][] {
 
 const FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype'])
 
-function setPath(target: unknown, path: string[], value: unknown): unknown {
+/** Containers every item of its kind has, even when they are empty. */
+const REQUIRED = new Set(['attrs', 'data', 'matrix'])
+function setPath(target: unknown, path: string[], value: unknown, top = true): unknown {
   const [head, ...rest] = path
   if (head === undefined) return value
   const copy: Record<string, unknown> = { ...(target as Record<string, unknown> | undefined) }
@@ -38,9 +40,9 @@ function setPath(target: unknown, path: string[], value: unknown): unknown {
     if (value === undefined) delete copy[head]
     else copy[head] = value
   } else {
-    copy[head] = setPath(copy[head], rest, value)
+    copy[head] = setPath(copy[head], rest, value, false)
     // Do not leave empty containers behind, so that undo restores the exact original.
-    if (value === undefined && Object.keys(copy[head] as object).length === 0) delete copy[head]
+    if (value === undefined && !(top && REQUIRED.has(head)) && Object.keys(copy[head] as object).length === 0) delete copy[head]
   }
   return copy
 }

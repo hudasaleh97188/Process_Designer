@@ -1,4 +1,4 @@
-import { lower } from '../lib/text.ts'
+import { lower } from '@pd/core'
 import { useMemo, useState } from 'react'
 import { Columns3, Download, FileUp, GitMerge, Plus, Search, Trash2 } from 'lucide-react'
 import { attributeTypes, displayValue, normalize, objectTable, objectTypes, textOf, toXlsx, type Id, type ObjEntity, type View } from '@pd/core'

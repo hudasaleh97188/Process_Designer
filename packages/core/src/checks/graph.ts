@@ -1,7 +1,7 @@
 import { connectionType, modelType, symbolOf } from '../method/index.ts'
 import type { Repo } from '../repo/repo.ts'
 import type { CxnEntity, CxoEntity, Id, ModelEntity, ObjEntity, OccEntity } from '../types.ts'
-import { nameOf } from '../util.ts'
+import { lower, nameOf } from '../util.ts'
 
 export interface Node { occ: OccEntity; def: ObjEntity; out: Edge[]; in: Edge[] }
 export interface Edge { cxo: CxoEntity; cxn: CxnEntity; from: Node; to: Node }
@@ -26,7 +26,7 @@ export class ModelGraph {
     }
   }
   get family() { return modelType(this.model.type).family }
-  name(n: Node): string { return nameOf(n.def, this.locale) || `Unnamed ${symbolOf(n.occ.symbol).name.toLowerCase()}` }
+  name(n: Node): string { return nameOf(n.def, this.locale) || `Unnamed ${lower(symbolOf(n.occ.symbol).name)}` }
   /** Outgoing and incoming control flow. Message flow and associations are not control flow. */
   flowOut(n: Node): Edge[] { return n.out.filter(e => connectionType(e.cxn.type).tag === 'flow') }
   flowIn(n: Node): Edge[] { return n.in.filter(e => connectionType(e.cxn.type).tag === 'flow') }

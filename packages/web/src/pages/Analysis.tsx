@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Download, Plus, Save, Trash2, X } from 'lucide-react'
 import {
-  attributeTypes, connectionType, connectionTypes, findDuplicates, impactOf, modelsWith, newId, objectTypes, relations, reports, runQuery, sampleQueries, toCsv, toXlsx, type Cell, type Filter, type Hop, type Id, type Query, type Sheet,
+  attributeTypes, connectionType, connectionTypes, searchDuplicates, impactOf, modelsWith, newId, objectTypes, relations, reports, runQuery, sampleQueries, toCsv, toXlsx, type Cell, type Filter, type Hop, type Id, type Query, type Sheet,
 } from '@pd/core'
 import { ItemIcon } from '../explorer/Explorer.tsx'
 import { label, openModel } from '../lib/actions.ts'
 import { XLSX } from '../lib/files.ts'
-import { download, plural, useRepo, useTopics, useWs } from '../lib/hooks.ts'
+import { download, plural, useRepo, useSearch, useTopics, useWs } from '../lib/hooks.ts'
 import { ModelIcon } from '../lib/icons.tsx'
 import { usePrefs } from '../lib/prefs.ts'
 import { go } from '../lib/route.ts'
@@ -99,11 +99,11 @@ function Impact() {
 
 function Duplicates() {
   const ws = useWs(), { locale } = usePrefs(), v = useTopics(['kind:obj']), [type, setType] = useState(() => new URLSearchParams(location.search).get('type') ?? ''), [min, setMin] = useState(0.72), [exact, setExact] = useState(false)
-  const groups = useMemo(() => findDuplicates(ws.repo, { threshold: exact ? 0.999 : min, locale, ...(type ? { type } : {}) }), [v, type, min, exact, locale])
+  const { data: groups = [], busy } = useSearch(() => searchDuplicates(ws.repo, { threshold: exact ? 0.999 : min, locale, ...(type ? { type } : {}) }), [v, type, min, exact, locale])
   return (
     <div className="narrow wide">
-      <div className="row"><label>Type <select value={type} onChange={e => setType(e.target.value)}><option value="">All</option>{typeOptions.map(t => <option key={t.id} value={t.id}>{t.plural}</option>)}</select></label><Checkbox checked={exact} onChange={setExact}>Same words only</Checkbox>{!exact && <label className="range">Similar <input type="range" min={0.5} max={0.95} step={0.05} value={1.45 - min} onChange={e => setMin(1.45 - Number(e.target.value))} aria-label="How similar" /> less similar</label>}<span className="grow" /><span className="muted">{plural(groups.length, 'group')}</span></div>
-      {!groups.length && <Empty title="No duplicates found" />}
+      <div className="row"><label>Type <select value={type} onChange={e => setType(e.target.value)}><option value="">All</option>{typeOptions.map(t => <option key={t.id} value={t.id}>{t.plural}</option>)}</select></label><Checkbox checked={exact} onChange={setExact}>Same words only</Checkbox>{!exact && <label className="range">Nearly the same <input type="range" min={0.5} max={0.95} step={0.05} value={1.45 - min} onChange={e => setMin(1.45 - Number(e.target.value))} aria-label="How similar" /> somewhat alike</label>}<span className="grow" /><span className="muted" role="status">{busy ? 'Searching…' : plural(groups.length, 'group')}</span></div>
+      {!groups.length && !busy && <Empty title="No duplicates found" />}
       <ul className="dups">{groups.slice(0, 200).map(g => <li key={g.ids.join()}><div><p className="kind">{objectTypes.get(g.type)?.name} · {g.score > 0.995 ? 'same name' : `${Math.round(g.score * 100)}% alike`}</p>{g.ids.map(id => <button key={id} type="button" className="cell with-icon" onClick={() => ui.set({ focus: id, selection: [] })}><ItemIcon e={ws.repo.get(id)} /><span dir="auto">{label(ws.repo.get(id))}</span><small>used {ws.repo.occsOfDef(id).length}×</small></button>)}</div><Button onClick={() => ui.dialog('consolidate', { ids: g.ids })}>Consolidate…</Button></li>)}</ul>
     </div>
   )

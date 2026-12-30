@@ -57,6 +57,7 @@ function Shell({ rest, signOut }: { rest: string[]; signOut: () => void }) {
       else if (mod && k === 'y' && !typing) { ws.redo(); e.preventDefault() }
       else if (mod && k === 'f' && !typing && ui.get().active) { ui.set({ palette: true, dialog: undefined }); e.preventDefault() }
       else if (mod && k === 's') e.preventDefault()
+      else if (mod && k === 'p' && ui.get().active && ws.repo.as('model', ui.get().active)?.type !== 'matrix') { ui.dialog('export', { modelIds: [ui.get().active], print: true }); e.preventDefault() }
       else if (e.key === '?' && !typing) ui.dialog('shortcuts')
       else if (e.altKey && k === 'n') { ui.dialog('new-model', {}); e.preventDefault() }
       else if (e.altKey && k === '1') prefs.set({ showExplorer: !prefs.get().showExplorer }); else if (e.altKey && k === '2') prefs.set({ showInspector: !prefs.get().showInspector })

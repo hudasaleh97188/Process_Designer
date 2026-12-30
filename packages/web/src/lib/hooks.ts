@@ -34,6 +34,22 @@ export function useServer<T>(path: string | undefined, topics: readonly string[]
   return { data: fresh.data, error: fresh.error, reload: () => setN(x => x + 1) }
 }
 
+/** Runs a long search in slices, so that the page keeps reacting. Undefined until the first result; `busy` while a new one is on its way. */
+export function useSearch<T>(start: () => Generator<void, T>, deps: unknown[]): { data: T | undefined; busy: boolean } {
+  const [state, setState] = useState<{ data: T | undefined; busy: boolean }>({ data: undefined, busy: true })
+  useEffect(() => {
+    const g = start(); let timer = 0
+    const slice = (): void => {
+      const end = performance.now() + 12
+      do { const r = g.next(); if (r.done) { setState({ data: r.value, busy: false }); return } } while (performance.now() < end)
+      timer = window.setTimeout(slice)
+    }
+    setState(s => (s.busy ? s : { ...s, busy: true })); slice()
+    return () => clearTimeout(timer)
+  }, deps)
+  return state
+}
+
 export function useDebounced<T>(value: T, ms: number): T {
   const [v, set] = useState(value)
   useEffect(() => { const t = setTimeout(() => set(value), ms); return () => clearTimeout(t) }, [value, ms])

@@ -1,5 +1,6 @@
-import { lower } from '../lib/text.ts'
+import { lower } from '@pd/core'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import {
   addShape, allowedConnections, appendObject, assignModel, boundsOf, buildScene, center, clamp, connect, contains, descendants, insertFragment, insertOnConnection, intersects, makeRoom, modelType, moveOccurrences, placeObject,
   reconnect, resizeOccurrence, symbolFor, symbolOf, type Id, type Point, type Rect, type Scene, type SceneEdge, type SceneNode, type ShapeEntity, type Side,
@@ -81,7 +82,11 @@ export function Canvas({ modelId }: { modelId: Id }) {
     // Large models open at a readable size, at their beginning.
     const b = scene.bounds
     fit(1)
-    if (b && Math.min((size.w - 90) / b.w, (size.h - 90) / b.h) < 0.55) { const k = 0.7, down = modelType(model.type).layout.dir === 'DOWN'; setView({ k, x: down && b.w * k < size.w ? size.w / 2 - (b.x + b.w / 2) * k : 40 - b.x * k, y: !down && b.h * k < size.h ? size.h / 2 - (b.y + b.h / 2) * k : 40 - b.y * k }) }
+    if (!b || Math.min((size.w - 90) / b.w, (size.h - 90) / b.h) >= 0.55) return
+    const k = 0.7, down = modelType(model.type).layout.dir === 'DOWN', first = scene.nodes.filter(n => !n.sym.container).sort((p, q) => (down ? p.rect.y - q.rect.y : p.rect.x - q.rect.x))[0]?.rect ?? b
+    // Along the reading direction from the start; across it centred, or at the first symbol when there is no room.
+    const across = (lo: number, len: number, room: number, f: number, fl: number) => (len * k < room ? room / 2 - (lo + len / 2) * k : clamp(room / 2 - (f + fl / 2) * k, room - 40 - (lo + len) * k, 40 - lo * k))
+    setView({ k, x: down ? across(b.x, b.w, size.w, first.x, first.w) : 40 - b.x * k, y: down ? 40 - b.y * k : across(b.y, b.h, size.h, first.y, first.h) })
   }, [size.w])
   useEffect(() => { if (!reveal || !size.w || !view.k) return; const r = boundsOf(reveal.ids.map(id => byId.get(id)?.rect ?? ws.repo.as('shape', id) ?? boundsOf(edgeById.get(id)?.points.map(p => ({ ...p, w: 1, h: 1 })) ?? [])).filter(x => !!x)); if (r) show(r) }, [reveal?.n, !!size.w])
 
@@ -369,7 +374,7 @@ export function Canvas({ modelId }: { modelId: Id }) {
   const editNode = editing ? byId.get(editing) : undefined, editShape = editing ? scene.shapes.find(s => s.id === editing) : undefined
 
   return (
-    <div ref={host} className={`canvas ${showGrid ? 'grid' : ''} ${space ? 'panning' : ''} ${placing ? 'placing' : ''}`} tabIndex={0} role="application" aria-label={`Diagram ${label(model)}`} data-model={modelId}
+    <div ref={host} className={`canvas ${showGrid && k > 0.45 ? 'grid' : ''} ${space ? 'panning' : ''} ${placing ? 'placing' : ''}`} tabIndex={0} role="application" aria-label={`Diagram ${label(model)}`} data-model={modelId}
       style={{ backgroundPosition: `${view.x}px ${view.y}px`, backgroundSize: `${20 * k}px ${20 * k}px` }}
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { drag.current = undefined; touches.current.clear(); pinch.current = undefined; setPreview({}) }} onPointerLeave={() => { setHover(undefined); setGhost(undefined) }}
       onKeyDown={keys} onDragOver={e => { if ([...e.dataTransfer.types].some(t => t.startsWith('application/x-pd-'))) e.preventDefault() }} onDrop={drop}
@@ -392,7 +397,7 @@ export function Canvas({ modelId }: { modelId: Id }) {
           {ws.peers.filter(q => q.modelId === modelId && q.x !== undefined).map(q => <g key={q.id} pointerEvents="none" transform={`translate(${q.x} ${q.y}) scale(${1 / k})`} className="peer"><path d="M0 0 4.500 13 7 7.500 12.500 5Z" fill={toneOf(q.userId)} stroke="#fff" /><text x={13} y={17} fill={toneOf(q.userId)} stroke="#fff" strokeWidth={3} paintOrder="stroke" fontSize={11} fontWeight={600}>{q.name}</text></g>)}
         </g>}
       </svg>
-      {editNode && <NameEditor key={editNode.id} occId={editNode.id} box={toScreen(editNode.sym.container ? { ...editNode.rect, w: Math.min(260, editNode.rect.w), h: 34 } : editNode.rect)} scale={k} seed={seed} onDone={next => { ui.set({ editing: undefined }); host.current?.focus({ preventScroll: true }); if (next === 'append') { const s = nextSymbols(ws, model, editNode.def.type, editNode.id).main[0]; if (s) setTimeout(() => append(editNode.id, s.id)) } }} />}
+      {editNode && <NameEditor key={editNode.id} occId={editNode.id} box={toScreen(editNode.sym.container ? { ...editNode.rect, w: Math.min(260, editNode.rect.w), h: 34 } : editNode.rect)} scale={k} seed={seed} onDone={next => { ui.set({ editing: undefined }); host.current?.focus({ preventScroll: true }); if (next === 'append') { const s = nextSymbols(ws, model, editNode.def.type, editNode.id).main[0]; if (s) flushSync(() => append(editNode.id, s.id)) } }} />}
       {editShape && editShape.shape !== 'image' && <TextEditor key={editShape.id} shape={editShape} box={toScreen(editShape)} scale={k} onDone={() => { ui.set({ editing: undefined }); host.current?.focus({ preventScroll: true }) }} />}
       {still && box && !editing && !menu && !placing && !locked && <MiniBar model={model} box={toScreen(box)} area={size} others={around} node={node} edge={edge} append={append} />}
       {still && !box && edge && !editing && !menu && !locked && <MiniBar model={model} box={toScreen({ ...edge.points[Math.floor((edge.points.length - 1) / 2)]!, w: 1, h: 1 })} area={size} others={around} node={undefined} edge={edge} append={append} />}

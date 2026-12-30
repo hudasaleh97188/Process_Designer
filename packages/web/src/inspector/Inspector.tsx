@@ -1,4 +1,4 @@
-import { lower } from '../lib/text.ts'
+import { lower } from '@pd/core'
 import { useEffect, useMemo, useState } from 'react'
 import { Lock } from 'lucide-react'
 import { attributeGroups, attributeTypes, connectionType, cxnAttrs, groupAttrs, modelAttrs, modelType, objectTypes, riskScore, type CommentEntity, type Entity, type Id } from '@pd/core'

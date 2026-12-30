@@ -1,4 +1,4 @@
-import { lower } from '../lib/text.ts'
+import { lower } from '@pd/core'
 import { useMemo, useRef, useState, type ComponentType } from 'react'
 import { FileUp } from 'lucide-react'
 import {
@@ -220,7 +220,7 @@ function Shortcuts() {
     ['Building', [['Tab', 'Add the next step to the selected one'], ['Type a name', 'Rename the selected symbol'], ['F2 or Enter', 'Edit the name'], ['Drag from a +', 'Connect, or add and connect'], ['Del', 'Remove from the model']]],
     ['Moving', [['Arrows', 'Move by 10'], ['Shift+Arrows', 'Move by 1'], ['Shift+drag', 'Move straight'], ['Alt+drag', 'Copy while moving'], ['Ctrl+drag', 'Move without snapping'], ['Ctrl+Shift+L', 'Arrange']]],
     ['Editing', [['Ctrl+Z', 'Undo'], ['Ctrl+Shift+Z', 'Redo'], ['Ctrl+C / X / V', 'Copy, cut, paste the same objects'], ['Ctrl+Shift+V', 'Paste as new objects'], ['Ctrl+D', 'Duplicate'], ['Ctrl+A', 'Select all'], ['Ctrl+Alt+C / V', 'Copy and paste the format']]],
-    ['Finding and viewing', [['Ctrl+K', 'Search or run a command'], ['Ctrl+wheel', 'Zoom'], ['Space+drag', 'Move the view'], ['Ctrl+0', 'Fit to window'], ['Alt+1 / Alt+2', 'Explorer and properties'], ['Alt+N', 'New model']]],
+    ['Finding and viewing', [['Ctrl+K', 'Search or run a command'], ['Ctrl+wheel', 'Zoom'], ['Space+drag', 'Move the view'], ['Ctrl+0', 'Fit to window'], ['Alt+1 / Alt+2', 'Explorer and properties'], ['Alt+N', 'New model'], ['Ctrl+P', 'Print the open model']]],
   ]
   return <Dialog title="Keyboard shortcuts" width={720} onClose={ui.close}><div className="shortcuts">{groups.map(([t, l]) => <section key={t}><h3>{t}</h3><dl>{l.map(([k, v]) => <div key={k}><dt><kbd>{k}</kbd></dt><dd>{v}</dd></div>)}</dl></section>)}</div></Dialog>
 }

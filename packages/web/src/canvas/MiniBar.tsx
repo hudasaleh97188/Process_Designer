@@ -1,4 +1,4 @@
-import { lower } from '../lib/text.ts'
+import { lower } from '@pd/core'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { AlignCenterHorizontal, ArrowLeftRight, ChevronDown, CopyPlus, Ellipsis, FilePlus2, FileSymlink, Plus, Route, Tag, Trash2, Wand2 } from 'lucide-react'
 import { allowedConnections, assignableModelTypes, connectionType, insertOnConnection, modelType, reverseConnection, symbolOf, type Id, type ModelEntity, type Rect, type SceneEdge, type SceneNode, type Side } from '@pd/core'

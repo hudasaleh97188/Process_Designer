@@ -40,29 +40,51 @@ export function similarity(a: string, b: string): number {
 export interface DuplicateGroup { type: string; ids: Id[]; score: number }
 
 /** Definitions of the same type whose names are equal or nearly equal. */
-export function findDuplicates(repo: Repo, opts: { threshold?: number; type?: string; locale?: string } = {}): DuplicateGroup[] {
+export function findDuplicates(repo: Repo, opts: DuplicateOptions = {}): DuplicateGroup[] {
+  const search = searchDuplicates(repo, opts)
+  for (;;) { const r = search.next(); if (r.done) return r.value }
+}
+export interface DuplicateOptions { threshold?: number; type?: string; locale?: string }
+/** The same search in small steps, so that a page can stay responsive. */
+export function* searchDuplicates(repo: Repo, opts: DuplicateOptions = {}): Generator<void, DuplicateGroup[]> {
   const min = opts.threshold ?? 0.72, locale = opts.locale ?? 'en'
   const out: DuplicateGroup[] = []
   const types = opts.type ? [opts.type] : [...new Set(repo.ofKind('obj').map(o => o.type))].filter(t => t !== 'rule' && t !== 'annotation')
   for (const type of types) {
-    const items = repo.objsOfType(type).filter(o => !o.restricted).map(o => ({ o, g: grams(canonical(nameOf(o, locale))), n: canonical(nameOf(o, locale)) })).filter(x => x.n)
-    const index = new Map<string, number[]>()
+    const items = repo.objsOfType(type).filter(o => !o.restricted).map(o => ({ o, n: canonical(nameOf(o, locale)) })).filter(x => x.n).map(x => ({ ...x, g: [...grams(x.n)], digits: x.n.match(/\d+/g)?.join(' ') ?? '' }))
     const parent = items.map((_, i) => i)
     const find = (i: number): number => { while (parent[i] !== i) { parent[i] = parent[parent[i]!]!; i = parent[i]! } return i }
     const best = new Map<number, number>()
-    items.forEach((x, i) => {
-      const hits = new Map<number, number>()
-      for (const g of x.g) { const l = index.get(g); if (l) for (const j of l) hits.set(j, (hits.get(j) ?? 0) + 1); if (l) l.push(i); else index.set(g, [i]) }
-      for (const [j, n] of hits) {
-        const score = (2 * n) / (x.g.size + items[j]!.g.size)
-        if (score < min) continue
-        const a = x.o, b = items[j]!.o
-        // Variants are meant to resemble their master.
-        if (a.masterId === b.id || b.masterId === a.id || (a.masterId && a.masterId === b.masterId)) continue
-        const p = find(i), q = find(j), s = Math.min(score, best.get(p) ?? 1, best.get(q) ?? 1)
-        parent[p] = q; best.set(q, s)
+    // Names that are alike enough must share one of their rarest letter groups. Comparing only those keeps large databases fast.
+    const often = new Map<string, number>()
+    for (const x of items) for (const g of x.g) often.set(g, (often.get(g) ?? 0) + 1)
+    for (const x of items) x.g.sort((p, q) => often.get(p)! - often.get(q)! || (p < q ? -1 : 1))
+    const sets = items.map(x => new Set(x.g)), index = new Map<string, number[]>(), checked = new Int32Array(items.length).fill(-1), share = min / (2 - min)
+    for (const [i, x] of items.entries()) {
+      if (i % 50 === 49) yield
+      const prefix = x.g.length - Math.ceil(share * x.g.length - 1e-9) + 1
+      for (let k = 0; k < prefix && k < x.g.length; k++) {
+        // “Room 1” and “Room 2” are different things, however similar they look.
+        const key = `${x.digits}|${x.g[k]!}`, list = index.get(key)
+        if (!list) { index.set(key, [i]); continue }
+        for (const j of list) {
+          if (checked[j] === i || j === i) continue
+          checked[j] = i
+          const y = items[j]!, need = (min * (x.g.length + y.g.length)) / 2 - 1e-9
+          if (Math.min(x.g.length, y.g.length) < need) continue
+          let n = 0
+          const other = sets[j]!
+          for (let q = 0; q < x.g.length && n + x.g.length - q >= need; q++) if (other.has(x.g[q]!)) n++
+          if (n < need) continue
+          const a = x.o, b = y.o
+          // Variants are meant to resemble their master.
+          if (a.masterId === b.id || b.masterId === a.id || (a.masterId && a.masterId === b.masterId)) continue
+          const p = find(i), q = find(j), score = Math.min((2 * n) / (x.g.length + y.g.length), best.get(p) ?? 1, best.get(q) ?? 1)
+          parent[p] = q; best.set(q, score)
+        }
+        list.push(i)
       }
-    })
+    }
     const groups = new Map<number, Id[]>()
     items.forEach((x, i) => { const r = find(i); groups.set(r, [...(groups.get(r) ?? []), x.o.id]) })
     for (const [r, ids] of groups) if (ids.length > 1) out.push({ type, ids: ids.sort((a, b) => repo.occsOfDef(b).length - repo.occsOfDef(a).length), score: best.get(r) ?? 1 })

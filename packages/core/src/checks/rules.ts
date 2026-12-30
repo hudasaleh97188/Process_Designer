@@ -3,7 +3,7 @@ import { appendObject, connect, insertOnConnection, removeFromModel, setAttribut
 import { attributeTypes, DATA_TYPES, isEndSymbol, isStartSymbol, ORG_TYPES, ruleKind, symbolOf, type RuleKind } from '../method/index.ts'
 import type { Repo } from '../repo/repo.ts'
 import type { Id } from '../types.ts'
-import { nameOf, normalize, textOf } from '../util.ts'
+import { lower, nameOf, normalize, textOf } from '../util.ts'
 import { ModelGraph, type Node } from './graph.ts'
 
 export type Severity = 'error' | 'warning' | 'info'
@@ -148,7 +148,7 @@ const list: Rule[] = [
     model: g => (bpmn(g) ? g.ofType('rule').filter(n => g.flowIn(n).length <= 1 && g.flowOut(n).length <= 1 && linked(g, n)).map(n => at(g, `The gateway “${g.name(n)}” neither splits nor joins`, [n], [{ label: 'Remove gateway', run: d => bypass(d, n.occ.id) }])) : []) },
   { id: 'bpmn.implicitSplit', name: 'Tasks do not split the flow', group: 'BPMN', severity: 'warning', why: 'Several flows leaving a task all run at once, which readers often miss. A parallel gateway makes it explicit.',
     model: g => (bpmn(g) ? g.flowNodes().filter(n => n.def.type !== 'rule' && g.flowOut(n).filter(e => e.cxo.flow !== 'conditional' && e.cxo.flow !== 'default').length > 1).map(n => at(g, `“${g.name(n)}” has several outgoing flows without a gateway`, [n],
-      ['bpmnAnd', 'bpmnXor'].map(symbol => ({ label: `Insert ${symbolOf(symbol).name.toLowerCase()}`, run: (d: Draft, ctx: Ctx) => insertRule(d, ctx, n.occ.id, symbol, 'out', g.flowOut(n).map(e => e.cxo.id)) })))) : []) },
+      ['bpmnAnd', 'bpmnXor'].map(symbol => ({ label: `Insert ${lower(symbolOf(symbol).name)}`, run: (d: Draft, ctx: Ctx) => insertRule(d, ctx, n.occ.id, symbol, 'out', g.flowOut(n).map(e => e.cxo.id)) })))) : []) },
 
   { id: 'name.missing', name: 'Objects have a name', group: 'Naming', severity: 'warning', why: 'Unnamed objects cannot be found or reused.',
     model: g => [...g.nodes.values()].filter(n => !n.def.restricted && !nameOf(n.def, g.locale) && n.def.type !== 'rule' && !['bpmnEnd', 'bpmnStart', 'bpmnIntermediate', 'bpmnAnnotation'].includes(n.occ.symbol)).map(n => at(g, `A ${symbolOf(n.occ.symbol).name.toLowerCase()} has no name`, [n])) },
@@ -179,7 +179,7 @@ const list: Rule[] = [
     model: g => {
       if (g.model.status !== 'approved' && g.model.status !== 'published') return []
       const missing = ['description', 'owner'].filter(a => !textOf(g.model.attrs[a], g.locale))
-      return missing.length ? [{ modelId: g.model.id, ids: [], message: `Missing: ${missing.map(a => attributeTypes.get(a)!.name.toLowerCase()).join(', ')}` }] : []
+      return missing.length ? [{ modelId: g.model.id, ids: [], message: `Missing: ${missing.map(a => lower(attributeTypes.get(a)!.name)).join(', ')}` }] : []
     } },
   { id: 'fill.review', name: 'Review date has not passed', group: 'Completeness', severity: 'warning', why: 'Outdated models lose the trust of their readers.',
     model: g => { const r = g.model.attrs.reviewDate; return typeof r === 'string' && r < new Date().toISOString().slice(0, 10) ? [{ modelId: g.model.id, ids: [], message: `The review was due on ${r}` }] : [] } },

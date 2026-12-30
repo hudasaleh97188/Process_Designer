@@ -1,7 +1,7 @@
 import { boundsOf, type Point, type Rect, type Scene } from '@pd/core'
 
 export function Minimap({ scene, area, onMove }: { scene: Scene; area: Rect; onMove: (c: Point) => void }) {
-  const b = scene.bounds!, all = boundsOf([b, area])!, W = 168, H = 112, k = Math.min(W / all.w, H / all.h)
+  const b = scene.bounds!, pad = Math.max(b.w, b.h) * 0.02, all = boundsOf([{ x: b.x - pad, y: b.y - pad, w: b.w + 2 * pad, h: b.h + 2 * pad }, area])!, W = 168, H = 112, k = Math.min(W / all.w, H / all.h)
   const go = (e: React.PointerEvent<SVGSVGElement>) => { const r = e.currentTarget.getBoundingClientRect(); onMove({ x: (e.clientX - r.left) / k + all.x, y: (e.clientY - r.top) / k + all.y }) }
   return (
     <svg className="minimap canvas-ui" width={all.w * k} height={all.h * k} aria-hidden="true" onPointerDown={e => { e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId); go(e) }} onPointerMove={e => { if (e.buttons) { e.stopPropagation(); go(e) } }}>

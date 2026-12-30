@@ -1,6 +1,6 @@
-import { lower } from './text.ts'
+import { lower } from '@pd/core'
 import {
-  assignModel, createGroup, createModel, createObject, createObjectVariant, deleteItems, duplicateModel, modelType, nameOf, objectTypes, setAttribute, textOf, type CopyMode, type Entity, type Id, type ModelStatus,
+  assignModel, createGroup, createModel, createObject, createObjectVariant, deleteItems, duplicateModel, modelType, symbolOf, nameOf, objectTypes, setAttribute, textOf, type CopyMode, type Entity, type Id, type ModelStatus,
 } from '@pd/core'
 import { api } from './api.ts'
 import { go } from './route.ts'
@@ -15,7 +15,7 @@ export const label = (e: Entity | undefined): string => {
   const l = prefs.get().locale
   if (e.kind === 'obj' && e.restricted) return 'No access'
   if ('attrs' in e) { const n = nameOf(e, l); if (n) return n }
-  return e.kind === 'model' ? `Untitled ${modelType(e.type).name}` : e.kind === 'obj' ? `Unnamed ${lower(objectTypes.get(e.type)?.name ?? 'object')}` : e.kind === 'group' ? 'Unnamed folder' : e.kind === 'config' ? e.name : ''
+  return e.kind === 'model' ? `Untitled ${modelType(e.type).name}` : e.kind === 'obj' ? e.type === 'rule' ? (e.symbol ? symbolOf(e.symbol).name : 'Rule') : `Unnamed ${lower(objectTypes.get(e.type)?.name ?? 'object')}` : e.kind === 'group' ? 'Unnamed folder' : e.kind === 'config' ? e.name : ''
 }
 export const modelPath = (ws: Workspace, id: Id) => `/d/${ws.id}/m/${id}`
 

@@ -79,6 +79,10 @@ export function MenuList({ items, onClose, autoFocus = true }: { items: MenuEntr
   )
 }
 
+/** React passes events on to the component that opened a layer. The canvas, for one, must not take a click on its menu as its own. */
+const stop = (e: { stopPropagation: () => void }) => e.stopPropagation()
+const own = { onPointerDown: stop, onPointerMove: stop, onPointerUp: stop, onClick: stop, onDoubleClick: stop, onWheel: stop }
+
 /** Floating layer next to an anchor or a point; stays on screen and closes on a click elsewhere. */
 export function Floating({ at, anchor, children, onClose, align = 'start', className = '' }: { at?: { x: number; y: number }; anchor?: HTMLElement | null; children: ReactNode; onClose: () => void; align?: 'start' | 'end'; className?: string }) {
   const ref = useRef<HTMLDivElement>(null)
@@ -95,7 +99,7 @@ export function Floating({ at, anchor, children, onClose, align = 'start', class
     return () => { document.removeEventListener('pointerdown', down, true); document.removeEventListener('keydown', key, true) }
   })
   const host = anchor?.closest('dialog') ?? document.body
-  return createPortal(<div ref={ref} className={`floating ${className}`} style={{ visibility: 'hidden' }} onContextMenu={e => e.preventDefault()}>{children}</div>, host)
+  return createPortal(<div ref={ref} className={`floating ${className}`} style={{ visibility: 'hidden' }} onContextMenu={e => { e.preventDefault(); e.stopPropagation() }} {...own}>{children}</div>, host)
 }
 
 export function MenuButton({ items, children, label, align = 'start', className = 'btn ghost', disabled }: { items: MenuEntry[] | (() => MenuEntry[]); children: ReactNode; label?: string; align?: 'start' | 'end'; className?: string; disabled?: boolean }) {

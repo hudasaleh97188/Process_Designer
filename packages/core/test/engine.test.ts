@@ -243,6 +243,18 @@ describe('simulation', () => {
   })
 })
 
+it('finds similar names in large databases quickly, and none that differ only in a number', () => {
+  const { repo, root } = setup(), verbs = ['Check', 'Create', 'Approve', 'Send', 'Archive', 'Review', 'Plan', 'Confirm', 'Release', 'Close'], nouns = ['order', 'invoice', 'contract', 'payment', 'delivery', 'request', 'complaint', 'budget', 'forecast', 'report', 'audit', 'offer', 'ticket', 'shipment', 'schedule', 'policy', 'claim', 'permit', 'account', 'warranty'], kinds = ['customer', 'supplier', 'employee', 'internal', 'annual', 'urgent', 'foreign', 'domestic', 'temporary', 'standard']
+  repo.apply(verbs.flatMap(v => nouns.flatMap(n => kinds.map(k => ({ t: 'add' as const, e: { kind: 'obj', id: `${v}-${n}-${k}`, type: 'function', groupId: root, attrs: { name: { en: `${v} ${k} ${n}` } } } as Entity })))))
+  for (const [id, name] of [['r1', 'Room 1'], ['r2', 'Room 2'], ['r3', 'room  1']]) repo.apply([{ t: 'add', e: { kind: 'obj', id: id!, type: 'location', groupId: root, attrs: { name: { en: name! } } } as Entity }])
+  const t = performance.now(), g = findDuplicates(repo, { threshold: 0.95 }); findDuplicates(repo)
+  expect(performance.now() - t).toBeLessThan(2500)
+  expect(g.map(x => x.ids.sort())).toEqual([['r1', 'r3']])
+  // The shortcut misses nothing that comparing every pair would find.
+  const some = repo.objsOfType('function').slice(0, 250), small = new Repo([repo.need('group', root), ...some]), joined = new Map(findDuplicates(small, { threshold: 0.8 }).flatMap((x, i) => x.ids.map(id => [id, i] as const)))
+  for (const [i, a] of some.entries()) for (const b of some.slice(i + 1)) if (similarity(nameOf(a), nameOf(b)) >= 0.8) expect(joined.get(a.id), `${nameOf(a)} / ${nameOf(b)}`).toBe(joined.get(b.id) ?? -1)
+})
+
 it('keeps the editor responsive on large models', async () => {
   const { repo, model: m } = setup()
   run(repo, d => { let prev = place(d, m, 'event', 'E0', 0, 0); for (let i = 1; i < 400; i++) { const n = place(d, m, i % 2 ? 'function' : 'event', `N${i}`, 0, i * 120); link(d, m, prev, n); prev = n } })

@@ -1,4 +1,4 @@
-import { lower } from '../lib/text.ts'
+import { lower } from '@pd/core'
 import { useState } from 'react'
 import { AlignCenter, AlignLeft, AlignRight, Bold, Plus, X } from 'lucide-react'
 import { attributeTypes, changeSymbol, objectTypes, symbolOf, templateFrom, templates, type Anchor, type AttrPlacement, type Id, type Style } from '@pd/core'

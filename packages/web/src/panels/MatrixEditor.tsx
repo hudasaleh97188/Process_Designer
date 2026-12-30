@@ -1,4 +1,4 @@
-import { lower } from '../lib/text.ts'
+import { lower } from '@pd/core'
 import { useMemo, useState } from 'react'
 import { ArrowDownUp, Check, Download, Plus, X } from 'lucide-react'
 import { connectionType, matrixOptions, matrixView, nameOf, objectTypes, setMatrix, setMatrixCell, toXlsx, type Id, type Repo } from '@pd/core'

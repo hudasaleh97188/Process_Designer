@@ -1,4 +1,4 @@
-import { lower } from '../lib/text.ts'
+import { lower } from '@pd/core'
 import { useEffect, useRef, useState } from 'react'
 import { ExternalLink } from 'lucide-react'
 import { attributeTypes, displayValue, isLocalized, parseDuration, setAttribute, type AttrValue, type Id } from '@pd/core'

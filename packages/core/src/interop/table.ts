@@ -111,7 +111,7 @@ export function parseXlsx(data: Uint8Array): Sheet[] {
 /** Object definitions as a table: one column per attribute in use. The result can be edited and read back. */
 export function objectTable(repo: Repo, objIds: Iterable<Id>, locale = 'en'): Cell[][] {
   const objs = [...objIds].map(id => repo.need('obj', id)).filter(o => !o.restricted)
-  const attrs = [...attributeTypes.keys()].filter(a => a !== 'name' && objs.some(o => o.attrs[a] !== undefined))
+  const attrs = [...attributeTypes.keys()].filter(a => a !== 'name' && (a === 'description' || objs.some(o => o.attrs[a] !== undefined)))
   return [['ID', 'Type', 'Name', 'Folder', ...attrs.map(a => attributeTypes.get(a)!.name)],
     ...objs.map(o => [o.id, objectTypes.get(o.type)?.name, nameOf(o, locale), repo.groupPath(o.groupId).reverse().map(g => nameOf(g, locale)).join(' / '), ...attrs.map(a => { const v = o.attrs[a], t = attributeTypes.get(a)!; return typeof v === 'number' && t.type !== 'duration' ? v : displayValue(a, v, locale) })] as Cell[])]
 }
