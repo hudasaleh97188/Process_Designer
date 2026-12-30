@@ -1,7 +1,7 @@
 import { connectionType, modelType, symbolOf, templateOf, type SymbolDef, type Swatch, type Template } from '../method/index.ts'
 import { midpoint, pathOf, route, routeVia, type RouteEnd } from '../geometry/routing.ts'
 import { outlineInset, shapeOf, type Shape } from '../geometry/shapes.ts'
-import { wrapText } from '../geometry/text.ts'
+import { textWidth, wrapText } from '../geometry/text.ts'
 import type { Repo } from '../repo/repo.ts'
 import type { Anchor, CxnEntity, CxoEntity, Id, ObjEntity, OccEntity, Point, Rect, ShapeEntity } from '../types.ts'
 import { attributeTypes } from '../method/attributes.ts'
@@ -85,6 +85,27 @@ export function depthOf(repo: Repo, occ: OccEntity): number {
   return d
 }
 
+/** Text sits above the last stretch, where branches have already separated, or else halfway along. */
+function labelPoint(points: Point[], text: string): Point {
+  const a = points[points.length - 2], b = points[points.length - 1], w = textWidth(text, 10.5)
+  if (points.length > 2 && a && b && Math.abs(a.y - b.y) < 0.5 && Math.abs(b.x - a.x) > w + 22) return { x: b.x - Math.sign(b.x - a.x) * (w / 2 + 14), y: b.y - 8 }
+  const m = midpoint(points)
+  return { x: m.p.x, y: m.p.y - (m.horizontal ? 8 : 0) }
+}
+
+/** A pool is wide: connections meet it opposite the other end instead of at its middle. */
+function facing(n: SceneNode, other: SceneNode): Rect {
+  if (n.occ.symbol !== 'bpmnPool' || other.occ.symbol === 'bpmnPool') return n.rect
+  const x = Math.min(Math.max(other.rect.x + other.rect.w / 2, n.rect.x + 40), n.rect.x + n.rect.w - 8)
+  return { x: x - 1, y: n.rect.y, w: 2, h: n.rect.h }
+}
+
+/** Where the assignment icon sits: the lower right corner, or the matching point on a round outline. */
+export function assignmentAt(n: SceneNode): Point {
+  const round = outlineInset(n.sym.shape) === 'ellipse'
+  return round ? { x: n.rect.w * 0.854 - 7, y: n.rect.h * 0.854 - 7 } : { x: n.rect.w - 9, y: n.rect.h - 9 }
+}
+
 /** Everything needed to draw a model, independent of the drawing technology. */
 export function buildScene(repo: Repo, modelId: Id, opts: SceneOptions = {}): Scene {
   const locale = opts.locale ?? 'en'
@@ -123,8 +144,8 @@ export function buildScene(repo: Repo, modelId: Id, opts: SceneOptions = {}): Sc
     const s = byId.get(cxo.srcOcc), t = byId.get(cxo.dstOcc), cxn = repo.as('cxn', cxo.cxnId)
     if (!s || !t || !cxn) continue
     const type = connectionType(cxn.type)
-    const src: RouteEnd = { rect: s.rect, outline: outlineInset(s.sym.shape), ...(cxo.srcSide ? { side: cxo.srcSide } : {}) }
-    const dst: RouteEnd = { rect: t.rect, outline: outlineInset(t.sym.shape), ...(cxo.dstSide ? { side: cxo.dstSide } : {}) }
+    const src: RouteEnd = { rect: facing(s, t), outline: outlineInset(s.sym.shape), ...(cxo.srcSide ? { side: cxo.srcSide } : {}) }
+    const dst: RouteEnd = { rect: facing(t, s), outline: outlineInset(t.sym.shape), ...(cxo.dstSide ? { side: cxo.dstSide } : {}) }
     const bends = opts.bends?.get(cxo.id) ?? cxo.points
     let points: Point[]
     if (bends?.length) points = routeVia(src, dst, bends).points
@@ -148,12 +169,12 @@ export function buildScene(repo: Repo, modelId: Id, opts: SceneOptions = {}): Sc
     if (prob !== undefined) texts.push(displayValue('probability', prob, locale))
     if (cxn.attrs.cardinality !== undefined) texts.push(displayValue('cardinality', cxn.attrs.cardinality))
     if (isBpmn && cxn.attrs.condition !== undefined) texts.push(displayValue('condition', cxn.attrs.condition, locale))
-    const mid = midpoint(points)
+    const mid = texts.length ? labelPoint(points, texts.join(' · ')) : { x: 0, y: 0 }
     edges.push({
       id: cxo.id, cxo, cxn, points, d: pathOf(points),
       stroke: cxo.style?.stroke ?? template.line, width: cxo.style?.strokeWidth ?? template.lineWidth, dash: cxo.style?.dash ?? type.dash ?? 'solid',
       start: cxo.flow === 'default' ? 'default' : cxo.flow === 'conditional' ? 'conditional' : type.start ?? 'none', end: type.end ?? 'none',
-      ...(texts.length ? { label: { text: texts.join(' · '), x: mid.p.x, y: mid.p.y } } : {}),
+      ...(texts.length ? { label: { text: texts.join(' · '), ...mid } } : {}),
     })
   }
   const shapes = repo.shapesIn(modelId).map(x => (opts.override?.has(x.id) ? { ...x, ...opts.override.get(x.id)! } : x)).sort((a, b) => a.z - b.z)

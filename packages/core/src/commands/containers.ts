@@ -86,6 +86,11 @@ export function setParent(d: Draft, occId: Id, parentId: Id | undefined): void {
   for (const c of after) if (!before.includes(c)) setImplicit(d, c, moved, true)
 }
 
+/** Records the relationships that follow from the containers of a model, for content that was not placed step by step. */
+export function implyRelationships(d: Draft, modelId: Id): void {
+  for (const o of d.repo.occsIn(modelId)) for (const c of lineage(d.repo, o)) setImplicit(d, c, o, true)
+}
+
 /** Re-evaluates which container each occurrence belongs to after it was placed or moved. */
 export function reparent(d: Draft, ids: Iterable<Id>): void {
   for (const id of ids) {
@@ -106,7 +111,11 @@ export function shift(d: Draft, ids: Iterable<Id>, dx: number, dy: number): Set<
     seen.add(c.id)
     const s = all.has(c.srcOcc), t = all.has(c.dstOcc)
     if (s && t) d.set(c.id, 'points', c.points.map(p => ({ x: p.x + dx, y: p.y + dy })))
-    else d.set(c.id, 'points', stretch(c.points, s, dx, dy, d.repo.need('occ', s ? c.srcOcc : c.dstOcc)))
+    else {
+      const pts = stretch(c.points, s, dx, dy, d.repo.need('occ', s ? c.srcOcc : c.dstOcc))
+      // Without its bends the connection is routed afresh, sides included.
+      if (pts) d.set(c.id, 'points', pts); else d.patch(c.id, { points: undefined, srcSide: undefined, dstSide: undefined })
+    }
   }
   return all
 }

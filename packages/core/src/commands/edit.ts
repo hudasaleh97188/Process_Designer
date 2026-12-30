@@ -36,7 +36,7 @@ export function createModel(d: Draft, a: { type: string; name: string; groupId: 
 export function createObject(d: Draft, a: { type: string; name: string; groupId: Id; symbol?: string; attrs?: Attrs }, ctx: Ctx): Id {
   if (!objectTypes.has(a.type)) throw new CommandError(`Unknown object type: ${a.type}`)
   d.repo.need('group', a.groupId)
-  const e: ObjEntity = { kind: 'obj', id: newId(), type: a.type, groupId: a.groupId, attrs: { ...a.attrs, name: localized(a.name, ctx.locale) } }
+  const e: ObjEntity = { kind: 'obj', id: newId(), type: a.type, groupId: a.groupId, attrs: { ...a.attrs, ...(a.name ? { name: localized(a.name, ctx.locale) } : {}) } }
   if (a.symbol && a.symbol !== defaultSymbol(a.type)) e.symbol = a.symbol
   return d.add(e).id
 }

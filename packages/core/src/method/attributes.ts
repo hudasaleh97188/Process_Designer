@@ -95,7 +95,7 @@ export const attributeGroups: AttrGroup[] = ['General', 'Governance', 'Time and 
 export const commonObjectAttrs = ['name', 'description', 'identifier', 'fullName', 'remark', 'synonyms', 'link', 'link2', 'owner', 'reference']
 export const modelAttrs = ['name', 'description', 'identifier', 'owner', 'author', 'validFrom', 'validTo', 'reviewDate', 'reference', 'frequency', 'remark', 'link', 'link2', 'sourceType']
 export const groupAttrs = ['name', 'description', 'identifier', 'owner', 'remark']
-export const cxnAttrs = ['description', 'remark', 'probability', 'condition', 'cardinality', 'weight']
+export const cxnAttrs = ['description', 'sourceType', 'remark', 'probability', 'condition', 'cardinality', 'weight']
 
 /** Displays a duration held in minutes, for example `1 h 30 min`. */
 export function formatDuration(min: number): string {

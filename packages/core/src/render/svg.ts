@@ -3,7 +3,7 @@ import { wrapText } from '../geometry/text.ts'
 import type { Repo } from '../repo/repo.ts'
 import type { Id } from '../types.ts'
 import { isRtl } from '../util.ts'
-import { buildScene, type Scene, type SceneOptions, type SceneText } from './scene.ts'
+import { assignmentAt, buildScene, type Scene, type SceneOptions, type SceneText } from './scene.ts'
 
 export const escapeXml = (s: string): string =>
   s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c]!).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '')
@@ -37,8 +37,8 @@ export function renderSvg(repo: Repo, modelId: Id, opts: SvgOptions = {}): strin
   const m = opts.margin ?? 20
   const b = scene.bounds ?? { x: 0, y: 0, w: 200, h: 120 }
   const out: string[] = []
-  const text = (q: SceneText, fill: string, weight: number) => textAttrs(q).lines.map(l =>
-    `<text x="${r1(l.x)}" y="${r1(l.y)}" font-size="${q.size}" text-anchor="${q.anchor}" fill="${fill}"${weight > 400 ? ` font-weight="${weight}"` : ''}${l.rtl ? ' direction="rtl"' : ''}>${escapeXml(l.text)}</text>`).join('')
+  const text = (q: SceneText, fill: string, weight: number, halo = false) => textAttrs(q).lines.map(l =>
+    `<text x="${r1(l.x)}" y="${r1(l.y)}" font-size="${q.size}" text-anchor="${q.anchor}" fill="${fill}"${weight > 400 ? ` font-weight="${weight}"` : ''}${l.rtl ? ' direction="rtl"' : ''}${halo ? ' stroke="#ffffff" stroke-width="3.500" paint-order="stroke" stroke-linejoin="round"' : ''}>${escapeXml(l.text)}</text>`).join('')
 
   const shapesSvg = (behind: boolean) => {
     for (const s of scene.shapes) {
@@ -62,11 +62,11 @@ export function renderSvg(repo: Repo, modelId: Id, opts: SvgOptions = {}): strin
       out.push(`<path d="${q.d}" ${attrs} stroke-width="${w}" stroke-linejoin="round" stroke-linecap="round"/>`)
     }
     if (n.sym.icon && n.shape.icon) out.push(iconSvg(n.sym.icon, n.shape.icon.x, n.shape.icon.y, n.shape.icon.size, n.swatch.stroke))
-    const l = text(n.label, n.sym.labelBelow ? '#1b2430' : n.swatch.text, n.sym.container ? 600 : n.occ.style?.bold ? 600 : 400)
+    const l = text(n.label, n.sym.labelBelow ? '#1b2430' : n.swatch.text, n.sym.container ? 600 : n.occ.style?.bold ? 600 : 400, !!n.sym.labelBelow)
     const c = n.shape.label
     out.push(n.labelAngle ? `<g transform="rotate(${n.labelAngle} ${r1(c.x + c.w / 2)} ${r1(c.y + c.h / 2)})">${l}</g>` : l)
-    for (const q of n.placements) out.push(text(q, '#4a5563', 400))
-    if (n.assigned) out.push(`<g transform="translate(${r1(n.rect.w - 9)} ${r1(n.rect.h - 9)})">${ASSIGNMENT}</g>`)
+    for (const q of n.placements) out.push(text(q, '#4a5563', 400, true))
+    if (n.assigned) { const a = assignmentAt(n); out.push(`<g transform="translate(${r1(a.x)} ${r1(a.y)})">${ASSIGNMENT}</g>`) }
     out.push('</g>')
   }
   for (const n of scene.nodes) if (n.sym.container) node(n)

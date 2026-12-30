@@ -51,7 +51,7 @@ const list: ModelType[] = [
   { id: 'infoCarriers', api: 'MT_INFO_CARR_DGM', name: 'Information carrier diagram', view: 'Data', family: 'data', description: 'Documents and files, and the information they carry',
     symbols: ['document', 'file', 'email', 'folder', 'record', 'phone', 'cluster', 'term'], tags: ['data', 'term'], structural: ['infoCarrier', 'cluster', 'term'], layout: { kind: 'network', dir: 'RIGHT' } },
   { id: 'knowledgeMap', api: 'MT_KNWLDG_STRCT_DGM', name: 'Knowledge structure diagram', view: 'Data', family: 'other', description: 'Knowledge categories, and who or what holds them',
-    symbols: ['knowledge', 'document', 'file', ...orgSymbols], tags: ['knowledge', 'org'], structural: ['knowledge'], layout: { kind: 'tree', dir: 'DOWN' } },
+    symbols: ['knowledge', 'document', 'file', ...orgSymbols], tags: ['knowledge', 'org', 'data'], structural: ['knowledge'], layout: { kind: 'tree', dir: 'DOWN' } },
 
   { id: 'applications', api: 'MT_APPL_SYS_TYPE_DGM', name: 'Application system diagram', view: 'Application', family: 'other', description: 'Structure of an application: modules, IT functions, data and infrastructure',
     symbols: ['application', 'module', 'itFunction', 'hardware', 'location', 'cluster', 'entity', ...orgSymbols], tags: ['it', 'data', 'org'], structural: ['application', 'module', 'itFunction', 'hardware'], layout: { kind: 'network', dir: 'RIGHT' } },
