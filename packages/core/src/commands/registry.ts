@@ -49,6 +49,7 @@ export const commands: ReadonlyMap<string, CommandDef> = new Map([
   def('connect', 'Connect', 'Connects two occurrences. Without a type, the preferred valid type is used. Returns the connection occurrence id.',
     obj({ modelId: str('Model'), srcOcc: str('From'), dstOcc: str('To'), type: str('Connection type', connectionIds) }, ['type']), edit.connect),
   def('insertOnConnection', 'Insert into connection', 'Inserts a new object between two connected ones.', obj({ cxoId: str('Connection occurrence'), symbol: str('Symbol', symbolIds), name: str('Name') }, ['name']), edit.insertOnConnection),
+  def('showDefinition', 'Show another object', 'Lets an occurrence show another existing definition of the same type; its connections follow.', obj({ occId: str('Occurrence'), defId: str('Definition to show') }), edit.showDefinition),
   def('changeSymbol', 'Change symbol', 'Shows an occurrence with another symbol of the same object type.', obj({ occId: str('Occurrence'), symbol: str('Symbol', symbolIds) }), edit.changeSymbol),
   def('changeConnectionType', 'Change connection type', 'Replaces the relationship type of a drawn connection.', obj({ cxoId: str('Connection occurrence'), type: str('Connection type', connectionIds) }), edit.changeConnectionType),
   def('moveOccurrences', 'Move in model', 'Moves occurrences by a distance.', obj({ ids: list('Occurrences'), dx: num('Right'), dy: num('Down') }), edit.moveOccurrences),

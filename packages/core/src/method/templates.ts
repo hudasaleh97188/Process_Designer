@@ -1,3 +1,4 @@
+import type { ConfigEntity } from '../types.ts'
 import type { ColorFamily } from './objects.ts'
 
 export interface Swatch { fill: string; stroke: string; text: string }
@@ -36,3 +37,15 @@ export const templates: ReadonlyMap<string, Template> = new Map([
   } },
 ].map(t => [t.id, t]))
 export const templateOf = (id: string | undefined): Template => templates.get(id ?? 'standard') ?? standard
+
+/** What a database keeps for its own template: the differences from a built-in one. */
+export interface TemplateData { base: string; colors?: Partial<Record<ColorFamily, Partial<Swatch>>>; line?: string; lineWidth?: number; symbolWidth?: number; radius?: number; fontSize?: number }
+const HEX = /^#[0-9a-f]{6}$/i
+const within = (v: unknown, lo: number, hi: number, or: number) => (typeof v === 'number' && v >= lo && v <= hi ? v : or)
+/** Built-in template, or one defined in the database. Values that make no sense are replaced by those of the base. */
+export function templateFrom(id: string | undefined, config?: ConfigEntity): Template {
+  if (config?.type !== 'template') return templateOf(id)
+  const d = config.data as TemplateData, base = templateOf(d.base), colors = { ...base.colors }
+  for (const f of Object.keys(colors) as ColorFamily[]) { const c = d.colors?.[f]; if (c) for (const k of ['fill', 'stroke', 'text'] as const) if (typeof c[k] === 'string' && HEX.test(c[k])) colors[f] = { ...colors[f], [k]: c[k] } }
+  return { ...base, id: config.id, name: config.name, colors, line: typeof d.line === 'string' && HEX.test(d.line) ? d.line : base.line, lineWidth: within(d.lineWidth, 0.5, 5, base.lineWidth), symbolWidth: within(d.symbolWidth, 0.5, 5, base.symbolWidth), radius: within(d.radius, 0, 30, base.radius), fontSize: within(d.fontSize, 8, 24, base.fontSize) }
+}

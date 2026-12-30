@@ -420,6 +420,26 @@ export function growContainers(d: Draft, occId: Id): void {
   if (grown) { stackLanes(d, o.modelId); reparent(d, [occId]) }
 }
 
+/** Lets an occurrence show another definition of the same type. Its connections follow. */
+export function showDefinition(d: Draft, a: { occId: Id; defId: Id }): void {
+  const o = d.repo.need('occ', a.occId), before = d.repo.need('obj', o.defId), def = d.repo.need('obj', a.defId)
+  if (o.defId === a.defId) return
+  if (before.type !== def.type) throw new CommandError('Both objects must be of the same type')
+  const parent = o.parentId, inside = d.repo.childOccs(o.id).map(q => q.id)
+  for (const id of [o.id, ...inside]) setParent(d, id, undefined)
+  const lines = [...d.repo.cxosFrom(o.id), ...d.repo.cxosTo(o.id)].map(c => ({ c, cxn: d.repo.need('cxn', c.cxnId) }))
+  for (const { c, cxn } of lines) { d.del(c.id); dropUndrawn(d, [cxn.id]) }
+  d.set(o.id, 'defId', a.defId)
+  for (const { c, cxn } of lines) {
+    const id = connect(d, { modelId: o.modelId, srcOcc: c.srcOcc, dstOcc: c.dstOcc, type: cxn.type, attrs: cxn.attrs })
+    d.patch(id, { points: c.points, srcSide: c.srcSide, dstSide: c.dstSide, style: c.style, showType: c.showType, flow: c.flow })
+  }
+  setParent(d, o.id, parent)
+  for (const id of inside) setParent(d, id, o.id)
+  // A definition that was only just created and never named leaves nothing behind.
+  if (!d.repo.occsOfDef(before.id).length && !nameOf(before) && !d.repo.cxnsFrom(before.id).length && !d.repo.cxnsTo(before.id).length) d.del(before.id)
+}
+
 /** Shows an occurrence with another symbol of the same object type, keeping its centre. */
 export function changeSymbol(d: Draft, a: { occId: Id; symbol: string }): void {
   const o = d.repo.need('occ', a.occId)

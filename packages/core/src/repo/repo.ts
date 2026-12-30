@@ -73,7 +73,17 @@ export class Repo {
   }
 
   subscribe(l: Listener): () => void { this.listeners.add(l); return () => { this.listeners.delete(l) } }
-  private emit(topics: Set<string>): void { for (const l of [...this.listeners]) l(topics) }
+  private held: Set<string> | undefined
+  private emit(topics: Set<string>): void {
+    if (this.held) { for (const t of topics) this.held.add(t); return }
+    for (const l of [...this.listeners]) l(topics)
+  }
+  /** Announces everything that happens inside `fn` once, at the end. */
+  batch(fn: () => void): void {
+    if (this.held) return fn()
+    const held = (this.held = new Set<string>())
+    try { fn() } finally { this.held = undefined; if (held.size) this.emit(held) }
+  }
 
   private bucket(ix: IndexName, key: string, create: boolean): Set<Id> | undefined {
     let m = this.indexes.get(ix)

@@ -1,4 +1,4 @@
-import { connectionType, modelType, symbolOf, templateOf, type SymbolDef, type Swatch, type Template } from '../method/index.ts'
+import { connectionType, modelType, symbolOf, templateFrom, type SymbolDef, type Swatch, type Template } from '../method/index.ts'
 import { midpoint, pathOf, route, routeVia, type RouteEnd } from '../geometry/routing.ts'
 import { outlineInset, shapeOf, type Shape } from '../geometry/shapes.ts'
 import { textWidth, wrapText } from '../geometry/text.ts'
@@ -20,8 +20,10 @@ export interface SceneEdge {
   id: Id; cxo: CxoEntity; cxn: CxnEntity; points: Point[]; d: string
   stroke: string; width: number; dash: 'solid' | 'dash' | 'dot'; start: string; end: string
   label?: { text: string; x: number; y: number }
+  /** What the route depends on, so that it can be kept while nothing of it changes. */
+  basis: { s: SceneNode; t: SceneNode; near: SceneNode[]; bends: Point[] | undefined; nth: number }
 }
-export interface Scene { modelId: Id; template: Template; nodes: SceneNode[]; edges: SceneEdge[]; shapes: ShapeEntity[]; bounds: Rect | null }
+export interface Scene { modelId: Id; template: Template; locale: string; nodes: SceneNode[]; edges: SceneEdge[]; shapes: ShapeEntity[]; bounds: Rect | null }
 
 export interface SceneOptions {
   locale?: string
@@ -31,6 +33,8 @@ export interface SceneOptions {
   /** Temporary bend points while a connection is being edited. */
   bends?: Map<Id, Point[]>
   hidden?: Set<Id>
+  /** Earlier scene of the same model. Parts that did not change are taken over, and keep their identity. */
+  previous?: Scene
 }
 
 function labelOf(sym: SymbolDef, shape: Shape, rect: Rect, name: string, size: number, bold: boolean, align: 'left' | 'center' | 'right', angle: number): SceneText {
@@ -110,16 +114,21 @@ export function assignmentAt(n: SceneNode): Point {
 export function buildScene(repo: Repo, modelId: Id, opts: SceneOptions = {}): Scene {
   const locale = opts.locale ?? 'en'
   const model = repo.need('model', modelId)
-  const template = templateOf(opts.template ?? model.template)
+  const wanted = opts.template ?? model.template, template = templateFrom(wanted, repo.as('config', wanted))
   const isBpmn = modelType(model.type).family === 'bpmn'
   const nodes: SceneNode[] = []
   const byId = new Map<Id, SceneNode>()
+  const last = opts.previous?.modelId === modelId && opts.previous.template === template && opts.previous.locale === locale ? opts.previous : undefined
+  const lastNodes = new Map(last?.nodes.map(n => [n.id, n])), lastEdges = new Map(last?.edges.map(e => [e.id, e]))
   for (const occ of repo.occsIn(modelId)) {
     if (opts.hidden?.has(occ.id)) continue
     const def = repo.as('obj', occ.defId)
     if (!def) continue
     const sym = symbolOf(occ.symbol)
     const rect = opts.override?.get(occ.id) ?? rectOf(occ)
+    const assigned = occ.hideAssignment ? 0 : repo.assignmentsOf(def.id).length, depth = depthOf(repo, occ)
+    const old = lastNodes.get(occ.id)
+    if (old && old.occ === occ && old.def === def && old.assigned === assigned && old.depth === depth && old.rect.x === rect.x && old.rect.y === rect.y && old.rect.w === rect.w && old.rect.h === rect.h) { nodes.push(old); byId.set(occ.id, old); continue }
     const shape = shapeOf(sym.shape, rect.w, rect.h, { icon: !!sym.icon, radius: template.radius })
     const base = template.colors[sym.color]
     const st = occ.style ?? {}
@@ -131,7 +140,7 @@ export function buildScene(repo: Repo, modelId: Id, opts: SceneOptions = {}): Sc
       id: occ.id, occ, def, sym, rect, shape, swatch, strokeWidth: st.strokeWidth ?? template.symbolWidth, name,
       label, labelAngle: shape.verticalLabel ? -90 : angle ? (angle === 90 ? 90 : -90) : 0,
       placements: placementsOf(occ, def, sym, rect, label.lines.length, locale),
-      assigned: occ.hideAssignment ? 0 : repo.assignmentsOf(def.id).length, depth: depthOf(repo, occ),
+      assigned, depth,
     }
     nodes.push(node); byId.set(occ.id, node)
   }
@@ -147,16 +156,22 @@ export function buildScene(repo: Repo, modelId: Id, opts: SceneOptions = {}): Sc
     const src: RouteEnd = { rect: facing(s, t), outline: outlineInset(s.sym.shape), ...(cxo.srcSide ? { side: cxo.srcSide } : {}) }
     const dst: RouteEnd = { rect: facing(t, s), outline: outlineInset(t.sym.shape), ...(cxo.dstSide ? { side: cxo.dstSide } : {}) }
     const bends = opts.bends?.get(cxo.id) ?? cxo.points
+    let near: SceneNode[] = [], nth = 0
+    if (!bends?.length) {
+      const area = boundsOf([s.rect, t.rect])!
+      const zone = { x: area.x - 90, y: area.y - 90, w: area.w + 180, h: area.h + 180 }
+      near = solid.filter(q => q !== s && q !== t && intersects(q.rect, zone) && q.occ.parentId !== s.id && q.occ.parentId !== t.id && s.occ.parentId !== q.id && t.occ.parentId !== q.id)
+      const key = cxo.srcOcc < cxo.dstOcc ? cxo.srcOcc + cxo.dstOcc : cxo.dstOcc + cxo.srcOcc
+      nth = pairs.get(key) ?? 0
+      pairs.set(key, nth + 1)
+    }
+    const old = lastEdges.get(cxo.id), b = old?.basis
+    if (old && b && old.cxo === cxo && old.cxn === cxn && b.s === s && b.t === t && b.bends === bends && b.nth === nth && b.near.length === near.length && b.near.every((q, i) => q === near[i])) { edges.push(old); continue }
     let points: Point[]
     if (bends?.length) points = routeVia(src, dst, bends).points
     else {
-      const area = boundsOf([s.rect, t.rect])!
-      const zone = { x: area.x - 90, y: area.y - 90, w: area.w + 180, h: area.h + 180 }
-      points = route(src, dst, solid.filter(q => q !== s && q !== t && q.occ.parentId !== s.id && q.occ.parentId !== t.id && s.occ.parentId !== q.id && t.occ.parentId !== q.id && intersects(q.rect, zone)).map(q => q.rect)).points
+      points = route(src, dst, near.map(q => q.rect)).points
       // Separate several relationships between the same two symbols.
-      const key = cxo.srcOcc < cxo.dstOcc ? cxo.srcOcc + cxo.dstOcc : cxo.dstOcc + cxo.srcOcc
-      const nth = pairs.get(key) ?? 0
-      pairs.set(key, nth + 1)
       if (nth > 0 && points.length === 2) {
         const off = (nth % 2 ? 1 : -1) * Math.ceil(nth / 2) * 11
         const vertical = Math.abs(points[0]!.x - points[1]!.x) < 0.5
@@ -174,7 +189,7 @@ export function buildScene(repo: Repo, modelId: Id, opts: SceneOptions = {}): Sc
       id: cxo.id, cxo, cxn, points, d: pathOf(points),
       stroke: cxo.style?.stroke ?? template.line, width: cxo.style?.strokeWidth ?? template.lineWidth, dash: cxo.style?.dash ?? type.dash ?? 'solid',
       start: cxo.flow === 'default' ? 'default' : cxo.flow === 'conditional' ? 'conditional' : type.start ?? 'none', end: type.end ?? 'none',
-      ...(texts.length ? { label: { text: texts.join(' · '), ...mid } } : {}),
+      ...(texts.length ? { label: { text: texts.join(' · '), ...mid } } : {}), basis: { s, t, near, bends, nth },
     })
   }
   const shapes = repo.shapesIn(modelId).map(x => (opts.override?.has(x.id) ? { ...x, ...opts.override.get(x.id)! } : x)).sort((a, b) => a.z - b.z)
@@ -183,5 +198,5 @@ export function buildScene(repo: Repo, modelId: Id, opts: SceneOptions = {}): Sc
     const lw = q.sym.labelBelow ? Math.max(0, 54 - q.rect.w / 2) : 0
     return { x: q.rect.x - lw, y: q.rect.y, w: q.rect.w + 2 * lw, h: q.rect.h + extra }
   }), ...shapes, ...edges.flatMap(e => e.points.map(q => ({ x: q.x, y: q.y, w: 0, h: 0 })))]
-  return { modelId, template, nodes, edges, shapes, bounds: boundsOf(extents) }
+  return { modelId, template, locale, nodes, edges, shapes, bounds: boundsOf(extents) }
 }
