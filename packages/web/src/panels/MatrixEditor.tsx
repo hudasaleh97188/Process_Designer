@@ -1,3 +1,4 @@
+import { lower } from '../lib/text.ts'
 import { useMemo, useState } from 'react'
 import { ArrowDownUp, Check, Download, Plus, X } from 'lucide-react'
 import { connectionType, matrixOptions, matrixView, nameOf, objectTypes, setMatrix, setMatrixCell, toXlsx, type Id, type Repo } from '@pd/core'
@@ -45,8 +46,8 @@ export function MatrixEditor({ modelId }: { modelId: Id }) {
 function AddAxis({ side, type, have, related, onAdd, onClose }: { side: 'rows' | 'cols'; type: string; have: Id[]; related: Id[]; onAdd: (ids: Id[]) => void; onClose: () => void }) {
   const choices = useObjectChoices([type], have), t = objectTypes.get(type)!
   return <Dialog title={side === 'rows' ? 'Add rows' : 'Add columns'} onClose={onClose} footer={<Button kind="primary" onClick={onClose}>Done</Button>}><div className="stack">
-    <div className="row">{related.length > 0 && <Button onClick={() => { onAdd(related); onClose() }}>Add all {related.length} related</Button>}<Button disabled={!choices.length} onClick={() => { onAdd(choices.map(c => c.id)); onClose() }}>Add all {choices.length} {t.plural.toLowerCase()}</Button></div>
-    <Picker placeholder={`Find ${t.name.toLowerCase()}`} choices={choices} onPick={id => onAdd([id])} empty={`No other ${t.plural.toLowerCase()}`} autoFocus />
+    <div className="row">{related.length > 0 && <Button onClick={() => { onAdd(related); onClose() }}>Add all {related.length} related</Button>}<Button disabled={!choices.length} onClick={() => { onAdd(choices.map(c => c.id)); onClose() }}>Add all {choices.length} {lower(t.plural)}</Button></div>
+    <Picker placeholder={`Find ${lower(t.name)}`} choices={choices} onPick={id => onAdd([id])} empty={`No other ${lower(t.plural)}`} autoFocus />
   </div></Dialog>
 }
 

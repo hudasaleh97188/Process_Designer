@@ -1,3 +1,4 @@
+import { lower } from '../lib/text.ts'
 import { useEffect, useMemo, useState } from 'react'
 import { Lock } from 'lucide-react'
 import { attributeGroups, attributeTypes, connectionType, cxnAttrs, groupAttrs, modelAttrs, modelType, objectTypes, riskScore, type CommentEntity, type Entity, type Id } from '@pd/core'
@@ -58,7 +59,7 @@ export const statusName = (s: keyof typeof STATUS) => STATUS[s]
 
 function Heading({ items }: { items: Entity[] }) {
   const ws = useWs(), e = items[0]!
-  if (items.length > 1) { const kinds = new Set(items.map(i => (i.kind === 'obj' ? objectTypes.get(i.type)?.plural.toLowerCase() : 'items'))); return <header className="inspector-head"><h2>{items.length} {kinds.size === 1 ? [...kinds][0] : 'items'} selected</h2><p className="muted">Changes apply to all of them.</p></header> }
+  if (items.length > 1) { const kinds = new Set(items.map(i => (i.kind === 'obj' ? lower(objectTypes.get(i.type)?.plural ?? 'object') : 'items'))); return <header className="inspector-head"><h2>{items.length} {kinds.size === 1 ? [...kinds][0] : 'items'} selected</h2><p className="muted">Changes apply to all of them.</p></header> }
   const why = ws.lockedBecause(e.id)
   if (e.kind === 'cxn') { const s = ws.repo.get(e.src), t = ws.repo.get(e.dst); return <header className="inspector-head"><h2 className="relation"><span dir="auto">{label(s)}</span><em>{connectionType(e.type).name}</em><span dir="auto">{label(t)}</span></h2></header> }
   if (e.kind === 'shape') return <header className="inspector-head"><h2>{{ text: 'Text', note: 'Note', rect: 'Rectangle', ellipse: 'Ellipse', image: 'Picture' }[e.shape]}</h2></header>

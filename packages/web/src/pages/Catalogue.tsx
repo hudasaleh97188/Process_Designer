@@ -1,3 +1,4 @@
+import { lower } from '../lib/text.ts'
 import { useMemo, useState } from 'react'
 import { Columns3, Download, FileUp, GitMerge, Plus, Search, Trash2 } from 'lucide-react'
 import { attributeTypes, displayValue, normalize, objectTable, objectTypes, textOf, toXlsx, type Id, type ObjEntity, type View } from '@pd/core'
@@ -41,8 +42,8 @@ export function Catalogue({ type }: { type: string | undefined }) {
           <MenuButton label="Exchange" className="icon-btn" align="end" items={[{ label: 'Download as Excel file', icon: <Download size={14} />, run: () => download(`${t.plural}.xlsx`, toXlsx([{ name: t.plural, rows: objectTable(ws.repo, rows.map(o => o.id), locale) }]), XLSX) }, { label: 'Import from Excel or CSV…', icon: <FileUp size={14} />, run: () => ui.dialog('import', {}) }]}><Download size={16} /></MenuButton>
           <Button kind="primary" onClick={() => ui.dialog('new-object', { type: at })}><Plus size={14} />{t.name}</Button></header>
         {ids.length > 0 && <div className="strip">{ids.length} selected<Button small disabled={ids.length < 2} onClick={() => ui.dialog('consolidate', { ids })}><GitMerge size={13} />Consolidate</Button><Button small onClick={() => ui.dialog('generate', { ids })}>Generate a model</Button><Button small onClick={() => { remove(ws, ids); setPicked(new Set()) }}><Trash2 size={13} />Delete</Button><button className="link" onClick={() => setPicked(new Set())}>Clear</button></div>}
-        <DataTable key={at} rows={rows} columns={columns} keyOf={o => o.id} on={o => o.id === focus} onRow={o => ui.set({ focus: o.id, selection: [] })} sort={{ id: 'name', down: false }} empty={<Empty title={q ? 'Nothing matches' : `No ${t.plural.toLowerCase()} yet`}>{q ? undefined : 'They appear here as soon as a model uses them.'}</Empty>} />
-        <footer className="page-foot">{plural(rows.length, t.name.toLowerCase(), t.plural.toLowerCase())}<span className="grow" /><button className="link" onClick={() => go(`/d/${ws.id}/analysis/duplicates?type=${at}`)}>Find duplicates</button></footer>
+        <DataTable key={at} rows={rows} columns={columns} keyOf={o => o.id} on={o => o.id === focus} onRow={o => ui.set({ focus: o.id, selection: [] })} sort={{ id: 'name', down: false }} empty={<Empty title={q ? 'Nothing matches' : `No ${lower(t.plural)} yet`}>{q ? undefined : 'They appear here as soon as a model uses them.'}</Empty>} />
+        <footer className="page-foot">{plural(rows.length, lower(t.name), lower(t.plural))}<span className="grow" /><button className="link" onClick={() => go(`/d/${ws.id}/analysis/duplicates?type=${at}`)}>Find duplicates</button></footer>
       </section>
     </div>
   )

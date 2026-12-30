@@ -4,7 +4,7 @@ import { icons, shapeOf, symbolOf, templateOf, type Template } from '@pd/core'
 /** Small picture of a symbol, for palettes, lists and trees. */
 export const SymbolThumb = memo(function SymbolThumb({ symbol, w = 40, h = 24, stroke = 1.2, template }: { symbol: string; w?: number; h?: number; stroke?: number; template?: string | Template | undefined }) {
   const s = symbolOf(symbol), t = typeof template === 'object' ? template : templateOf(template), c = t.colors[s.color]
-  const tiny = w <= 26
+  const tiny = w <= 26 && s.type !== 'rule'
   // Containers are drawn in a compact form; their real size would not be recognisable.
   const [sw, sh] = s.container ? (s.container === 'column' ? [90, 110] : [170, 90]) : [s.w, s.h]
   const k = Math.min((w - 2) / sw, (h - 2) / sh), shape = shapeOf(s.shape, sw, sh, { icon: !!s.icon && !tiny, radius: t.radius })

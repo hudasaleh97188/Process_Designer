@@ -40,7 +40,7 @@ const AREAS: { id: string; name: string; icon: LucideIcon }[] = [
 ]
 
 function Shell({ rest, signOut }: { rest: string[]; signOut: () => void }) {
-  const ws = useWs(), [area = '', arg, arg2] = rest, p = usePrefs(), path = usePath()
+  const ws = useWs(), [area = '', arg, arg2] = rest, p = usePrefs(), path = usePath(), focus = useUi(s => s.focus)
   useTopics(['~status'])
   const db = useServer<DbInfo[]>('/databases').data?.find(d => d.id === ws.id)
   const reviews = useServer<Review[]>(ws.loaded ? `/databases/${ws.id}/reviews` : undefined, ['~reviews']).data?.filter(r => r.state === 'open').length ?? 0
@@ -66,7 +66,7 @@ function Shell({ rest, signOut }: { rest: string[]; signOut: () => void }) {
 
   if (ws.connection === 'closed') return <div className="center-page"><Empty title={ws.closedReason}><Button kind="primary" onClick={() => go('/')}>All databases</Button></Empty></div>
   if (!ws.loaded) return <div className="center-page"><div className="spinner" aria-label="Loading database" /></div>
-  const designer = area === '' || area === 'm', explorer = p.showExplorer && designer && !narrow, inspector = p.showInspector && (designer || area === 'catalogue' || (area === 'analysis')) && !narrow
+  const designer = area === '' || area === 'm', explorer = p.showExplorer && designer && !narrow, inspector = p.showInspector && (designer ? area === 'm' || !!focus : (area === 'catalogue' || area === 'analysis') && !!focus) && !narrow
   const current = designer ? '' : area
   const page: ReactNode = designer ? <Designer modelId={area === 'm' ? arg : undefined} /> : area === 'catalogue' ? <Catalogue type={arg} /> : area === 'analysis' ? <Analysis tab={arg ?? 'query'} sub={arg2} /> : area === 'checks' ? <Checks /> : area === 'versions' ? <Versions /> : area === 'reviews' ? <Reviews /> : area === 'settings' ? <SettingsPage tab={arg ?? 'rights'} /> : <Empty title="This page does not exist"><a className="link" {...link(`/d/${ws.id}`)}>Back to the models</a></Empty>
   return (

@@ -1,3 +1,4 @@
+import { lower } from '../lib/text.ts'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   addShape, allowedConnections, appendObject, assignModel, boundsOf, buildScene, center, clamp, connect, contains, descendants, insertFragment, insertOnConnection, intersects, makeRoom, modelType, moveOccurrences, placeObject,
@@ -123,7 +124,7 @@ export function Canvas({ modelId }: { modelId: Id }) {
     } else {
       const sym = symbolOf(what.symbol), edge = sym.container ? undefined : edgeAt(p)
       const grid = snapPoint(p, sym.w, sym.h)
-      id = ws.run(what.defId ? `Placed “${label(ws.repo.get(what.defId))}”` : `Added ${sym.name.toLowerCase()}`, d => edge && insertable(edge, sym.type) ? insertOnConnection(d, { cxoId: edge.id, symbol: what.symbol, ...(what.defId ? { defId: what.defId } : {}) }, ws.ctx()) : placeObject(d, { modelId, symbol: what.symbol, x: grid.x, y: grid.y, ...(what.defId ? { defId: what.defId } : {}) }, ws.ctx()))
+      id = ws.run(what.defId ? `Placed “${label(ws.repo.get(what.defId))}”` : `Added ${lower(sym.name)}`, d => edge && insertable(edge, sym.type) ? insertOnConnection(d, { cxoId: edge.id, symbol: what.symbol, ...(what.defId ? { defId: what.defId } : {}) }, ws.ctx()) : placeObject(d, { modelId, symbol: what.symbol, x: grid.x, y: grid.y, ...(what.defId ? { defId: what.defId } : {}) }, ws.ctx()))
       if (id) { ui.select([id]); if (!what.defId && !keep && sym.type !== 'rule') { setSeed(undefined); ui.set({ editing: id }) } }
     }
     if (!keep) ui.set({ placing: undefined })
@@ -148,7 +149,7 @@ export function Canvas({ modelId }: { modelId: Id }) {
     return { dx: x.d, dy: y.d, guides: [x.guide, y.guide].filter(g => g !== undefined) }
   }
   const append = (from: Id, symbol: string, side?: Side) => {
-    const r = ws.run(`Added ${symbolOf(symbol).name.toLowerCase()}`, d => appendObject(d, { fromOcc: from, symbol, ...(side ? { side } : {}) }, ws.ctx()))
+    const r = ws.run(`Added ${lower(symbolOf(symbol).name)}`, d => appendObject(d, { fromOcc: from, symbol, ...(side ? { side } : {}) }, ws.ctx()))
     if (!r) return
     ui.select([r.occId]); setSeed(undefined)
     if (symbolOf(symbol).type !== 'rule') ui.set({ editing: r.occId })
@@ -164,7 +165,7 @@ export function Canvas({ modelId }: { modelId: Id }) {
       touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
       if (touches.current.size === 2) { const [a, b] = [...touches.current.values()] as [Point, Point]; const r = host.current!.getBoundingClientRect(); pinch.current = { d: Math.hypot(a.x - b.x, a.y - b.y), view, mid: { x: (a.x + b.x) / 2 - r.left, y: (a.y + b.y) / 2 - r.top } }; drag.current = undefined; setPreview({}); return }
     }
-    host.current!.setPointerCapture(e.pointerId)
+    if (e.button !== 2) host.current!.setPointerCapture(e.pointerId)
     if (e.button === 1 || (e.button === 0 && space)) { e.preventDefault(); drag.current = { ...base, t: 'pan', view }; return }
     if (e.button === 2) return
     if (placing && !roomMode) { place(p, placing, e.shiftKey); return }
@@ -261,14 +262,14 @@ export function Canvas({ modelId }: { modelId: Id }) {
     else if (d.t === 'room' && d.moved && preview.room?.amount) { ws.run(preview.room.amount > 0 ? 'Added space' : 'Removed space', d2 => { makeRoom(d2, modelId, preview.room!.axis, preview.room!.from, preview.room!.amount); return true }); setRoomMode(false) }
     else if (d.t === 'relink' && d.moved) { const other = d.end === 'src' ? d.edge.basis.t : d.edge.basis.s, t = nodeAt(p, new Set([other.id])); if (t) { const id = ws.run('Reconnected', d2 => reconnect(d2, { cxoId: d.edge.id, end: d.end, occId: t.id })); if (id) ui.select([id]) } }
     else if (d.t === 'link') {
-      const from = d.from, all = nextSymbols(ws, model, from.def.type)
+      const from = d.from, all = nextSymbols(ws, model, from.def.type, from.id)
       if (!d.moved) { setMenu({ x: e.clientX, y: e.clientY, items: symbolItems(all.main, s => append(from.id, s, d.side), all.all) }); return }
       const t = nodeAt(p, new Set([from.id])) ?? (from.sym.container ? nodeAt(p, new Set([from.id]), true) : undefined)
       if (t) { const id = ws.run('Connected', d2 => connect(d2, { modelId, srcOcc: from.id, dstOcc: t.id })); if (id) ui.select([id]) }
       else {
         const make = (symbol: string) => {
           const at2 = snapPoint(p, symbolOf(symbol).w, symbolOf(symbol).h)
-          const id = ws.run(`Added ${symbolOf(symbol).name.toLowerCase()}`, d2 => { const o = placeObject(d2, { modelId, symbol, ...at2 }, ws.ctx()); connect(d2, { modelId, srcOcc: from.id, dstOcc: o }); return o })
+          const id = ws.run(`Added ${lower(symbolOf(symbol).name)}`, d2 => { const o = placeObject(d2, { modelId, symbol, ...at2 }, ws.ctx()); connect(d2, { modelId, srcOcc: from.id, dstOcc: o }); return o })
           if (id) { ui.select([id]); setSeed(undefined); if (symbolOf(symbol).type !== 'rule') ui.set({ editing: id }) }
         }
         setMenu({ x: e.clientX, y: e.clientY, items: symbolItems(all.main, make, all.all) })
@@ -317,7 +318,7 @@ export function Canvas({ modelId }: { modelId: Id }) {
     } else if (e.key === 'Tab') {
       // Tab walks through the model; with a selected symbol, it adds the usual next one.
       if (!node || locked || e.shiftKey) { const list = scene.nodes.filter(n => !n.sym.container), i = list.findIndex(n => n.id === one), n = list[(i + (e.shiftKey ? -1 : 1) + list.length) % list.length]; if (!n || (i < 0 && !list.length)) return; ui.select([n.id]); show(n.rect) }
-      else { const s = nextSymbols(ws, model, node.def.type).main[0]; if (s) append(node.id, s.id) }
+      else { const s = nextSymbols(ws, model, node.def.type, node.id).main[0]; if (s) append(node.id, s.id) }
     } else if (one && (e.key === 'F2' || e.key === 'Enter')) { if (!say() && (node || ws.repo.as('shape', one))) { setSeed(undefined); ui.set({ editing: one }) } }
     else if (node && e.key.length === 1 && !locked && node.def.type !== 'rule') { setSeed(e.key); ui.set({ editing: one }) }
     else return
@@ -364,6 +365,7 @@ export function Canvas({ modelId }: { modelId: Id }) {
   const heatMap = heat?.modelId === modelId ? heat.values : undefined
   const selRects = selection.map(id => byId.get(id)?.rect ?? scene.shapes.find(s => s.id === id)).filter((r): r is Rect | ShapeEntity => !!r)
   const box = boundsOf(selRects), k = view.k || 1, still = !preview.override && !preview.bends && !preview.marquee && !preview.link && !drag.current?.moved
+  const around = still && (box || edge) ? scene.nodes.filter(n => !n.sym.container && !chosen.has(n.id) && (!area || (n.rect.x < area.x + area.w && n.rect.x + n.rect.w > area.x && n.rect.y < area.y + area.h && n.rect.y + n.rect.h > area.y))).map(n => toScreen(n.rect)) : []
   const editNode = editing ? byId.get(editing) : undefined, editShape = editing ? scene.shapes.find(s => s.id === editing) : undefined
 
   return (
@@ -371,8 +373,8 @@ export function Canvas({ modelId }: { modelId: Id }) {
       style={{ backgroundPosition: `${view.x}px ${view.y}px`, backgroundSize: `${20 * k}px ${20 * k}px` }}
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { drag.current = undefined; touches.current.clear(); pinch.current = undefined; setPreview({}) }} onPointerLeave={() => { setHover(undefined); setGhost(undefined) }}
       onKeyDown={keys} onDragOver={e => { if ([...e.dataTransfer.types].some(t => t.startsWith('application/x-pd-'))) e.preventDefault() }} onDrop={drop}
-      onDoubleClick={e => { const id = (e.target as Element).closest('[data-id]')?.getAttribute('data-id'); if (!id || (e.target as Element).closest('.canvas-ui')) return; if (locked) { toast(locked, 'error'); return } if (byId.has(id) || ws.repo.as('shape', id)?.shape !== undefined) { if (ws.repo.as('shape', id)?.shape === 'image') return; setSeed(undefined); ui.set({ editing: id }) } }}
-      onContextMenu={e => { if ((e.target as Element).closest('.canvas-ui')) return; e.preventDefault(); const id = (e.target as Element).closest('[data-id]')?.getAttribute('data-id'); if (id && !chosen.has(id)) ui.select([id]); if (!id) ui.select([]); setMenu({ x: e.clientX, y: e.clientY, items: contextMenu(ws, model, at(e), { append, rename: x => { setSeed(undefined); ui.set({ editing: x }) }, fit, locked }) }) }}>
+      onDoubleClick={e => { if ((e.target as Element).closest('.canvas-ui')) return; const id = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-id]')?.getAttribute('data-id'); if (!id) return; if (locked) { toast(locked, 'error'); return } if (byId.has(id) || ws.repo.as('shape', id)?.shape !== undefined) { if (ws.repo.as('shape', id)?.shape === 'image') return; setSeed(undefined); ui.set({ editing: id }) } }}
+      onContextMenu={e => { if ((e.target as Element).closest('.canvas-ui')) return; e.preventDefault(); const id = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-id]')?.getAttribute('data-id'); if (id && !chosen.has(id)) ui.select([id]); if (!id) ui.select([]); setMenu({ x: e.clientX, y: e.clientY, items: contextMenu(ws, model, at(e), { append, rename: x => { setSeed(undefined); ui.set({ editing: x }) }, fit, locked }) }) }}>
       <svg width="100%" height="100%" aria-hidden="true">
         {!!view.k && <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
           <SceneView scene={scene} view={scene.nodes.length > 250 ? area : undefined} selected={chosen} editing={editing} {...(spotlight ? { faded: (id: string) => !spotlight.has(id) } : {})} {...(marks ? { mark: (id: string) => marks.get(id) } : {})} {...(heatMap ? { heat: (id: string) => heatMap.get(id) } : {})} {...(issueMap.size ? { issue: (id: string) => issueMap.get(id) } : {})} />
@@ -390,10 +392,10 @@ export function Canvas({ modelId }: { modelId: Id }) {
           {ws.peers.filter(q => q.modelId === modelId && q.x !== undefined).map(q => <g key={q.id} pointerEvents="none" transform={`translate(${q.x} ${q.y}) scale(${1 / k})`} className="peer"><path d="M0 0 4.500 13 7 7.500 12.500 5Z" fill={toneOf(q.userId)} stroke="#fff" /><text x={13} y={17} fill={toneOf(q.userId)} stroke="#fff" strokeWidth={3} paintOrder="stroke" fontSize={11} fontWeight={600}>{q.name}</text></g>)}
         </g>}
       </svg>
-      {editNode && <NameEditor key={editNode.id} occId={editNode.id} box={toScreen(editNode.sym.container ? { ...editNode.rect, w: Math.min(260, editNode.rect.w), h: 34 } : editNode.rect)} scale={k} seed={seed} onDone={next => { ui.set({ editing: undefined }); host.current?.focus({ preventScroll: true }); if (next === 'append') { const s = nextSymbols(ws, model, editNode.def.type).main[0]; if (s) setTimeout(() => append(editNode.id, s.id)) } }} />}
+      {editNode && <NameEditor key={editNode.id} occId={editNode.id} box={toScreen(editNode.sym.container ? { ...editNode.rect, w: Math.min(260, editNode.rect.w), h: 34 } : editNode.rect)} scale={k} seed={seed} onDone={next => { ui.set({ editing: undefined }); host.current?.focus({ preventScroll: true }); if (next === 'append') { const s = nextSymbols(ws, model, editNode.def.type, editNode.id).main[0]; if (s) setTimeout(() => append(editNode.id, s.id)) } }} />}
       {editShape && editShape.shape !== 'image' && <TextEditor key={editShape.id} shape={editShape} box={toScreen(editShape)} scale={k} onDone={() => { ui.set({ editing: undefined }); host.current?.focus({ preventScroll: true }) }} />}
-      {still && box && !editing && !menu && !placing && !locked && <MiniBar model={model} box={toScreen(box)} area={size} node={node} edge={edge} append={append} />}
-      {still && !box && edge && !editing && !menu && !locked && <MiniBar model={model} box={toScreen({ ...edge.points[Math.floor((edge.points.length - 1) / 2)]!, w: 1, h: 1 })} area={size} node={undefined} edge={edge} append={append} />}
+      {still && box && !editing && !menu && !placing && !locked && <MiniBar model={model} box={toScreen(box)} area={size} others={around} node={node} edge={edge} append={append} />}
+      {still && !box && edge && !editing && !menu && !locked && <MiniBar model={model} box={toScreen({ ...edge.points[Math.floor((edge.points.length - 1) / 2)]!, w: 1, h: 1 })} area={size} others={around} node={undefined} edge={edge} append={append} />}
       {preview.link?.hint && <div className="canvas-hint canvas-ui">{preview.link.hint}</div>}
       {placing && !roomMode && <div className="canvas-hint canvas-ui">Click to place. Hold Shift to place several, Esc to stop</div>}
       {roomMode && <div className="canvas-hint canvas-ui">Drag right or down to add space, left or up to remove it</div>}

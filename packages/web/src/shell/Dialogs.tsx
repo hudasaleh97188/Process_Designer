@@ -1,3 +1,4 @@
+import { lower } from '../lib/text.ts'
 import { useMemo, useRef, useState, type ComponentType } from 'react'
 import { FileUp } from 'lucide-react'
 import {
@@ -184,7 +185,7 @@ function Generate({ ids: start }: { ids: Id[] }) {
   const n = useMemo(() => generationScope(ws.repo, { type, objIds: ids, depth }).size, [type, ids, depth])
   const go = async () => {
     setBusy(true)
-    const id = ws.run('Generated model', d => generateModel(d, { type, name: name.trim() || `${label(first)}: ${modelType(type).name.toLowerCase()}`, groupId: folder, objIds: ids, depth }, ws.ctx()))
+    const id = ws.run('Generated model', d => generateModel(d, { type, name: name.trim() || `${label(first)}: ${lower(modelType(type).name)}`, groupId: folder, objIds: ids, depth }, ws.ctx()))
     if (id) { const { computeLayout, applyLayout } = await import('@pd/core/layout'); const r = await computeLayout(ws.repo, id); ws.run('Arranged model', d => { applyLayout(d, r); return true }); ui.close(); openModel(ws, id) }
     setBusy(false)
   }
@@ -192,7 +193,7 @@ function Generate({ ids: start }: { ids: Id[] }) {
     <Field label="Start from"><div className="chips">{ids.map(i => <span key={i} className="chip">{label(ws.repo.get(i))}{ids.length > 1 && <button type="button" aria-label="Remove" onClick={() => setIds(ids.filter(x => x !== i))}>×</button>}</span>)}</div></Field>
     <details><summary>Add more objects</summary><Picker choices={choices} onPick={i => setIds([...ids, i])} limit={12} /></details>
     <div className="cols"><Field label="Type of model"><select value={type} onChange={e => setType(e.target.value)}>{[...modelTypes.values()].filter(m => !['matrix', 'epc', 'epcLanes', 'bpmn'].includes(m.id)).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select></Field>{type !== 'fad' && <Field label="Follow relationships"><select value={depth} onChange={e => setDepth(Number(e.target.value))}>{[1, 2, 3, 4, 6].map(k => <option key={k} value={k}>{k} {k === 1 ? 'step' : 'steps'}</option>)}</select></Field>}</div>
-    <Field label="Name"><input value={name} placeholder={`${label(first)}: ${modelType(type).name.toLowerCase()}`} onChange={e => setName(e.target.value)} /></Field><Field label="Folder"><FolderSelect value={folder} onChange={setFolder} /></Field>
+    <Field label="Name"><input value={name} placeholder={`${label(first)}: ${lower(modelType(type).name)}`} onChange={e => setName(e.target.value)} /></Field><Field label="Folder"><FolderSelect value={folder} onChange={setFolder} /></Field>
     <p className={n < 2 ? 'field-error' : 'muted'}>{n < 2 ? 'Nothing related fits into this type of model.' : `The model will show ${plural(n, 'object')}.`}</p></div></Dialog>
 }
 function Convert({ modelId }: { modelId: Id }) {

@@ -70,6 +70,8 @@ export function mergeEntities(d: Draft, src: Entity[], o: MergeOptions): MergeRe
     const id = fresh(e.id)
     const copy = { ...e, id, groupId: groupFor(e.groupId) }
     delete copy.lock; delete copy.masterId
+    // An approval counts only in the database where it was given.
+    if (copy.kind === 'model' && copy.status !== 'retired') copy.status = 'draft'
     d.add(copy); ids.set(e.id, id); count(r.added, e.kind)
     return id
   }

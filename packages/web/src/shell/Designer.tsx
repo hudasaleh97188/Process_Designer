@@ -45,6 +45,8 @@ function Editor({ modelId }: { modelId: Id }) {
   const ws = useWs(), model = useModel(modelId)!, p = usePrefs(), { panel, spotlight, diff } = useUi()
   const steps = ['epc', 'bpmn'].includes(modelType(model.type).family), matrix = model.type === 'matrix'
   const [mode, setMode] = useState<Mode>('diagram')
+  useTopics(['~status'])
+  const locked = ws.lockedBecause(modelId)
   const v = useTopics([`model:${modelId}`, modelId, 'kind:config']), settled = useDebounced(v, 350)
   const issues = useMemo<Issue[]>(() => (matrix ? [] : checkModel(ws.repo, modelId, { locale: p.locale, profile: profileFor(ws) })), [settled, modelId, p.locale])
   useEffect(() => { ui.set({ issues }) }, [issues])
@@ -56,7 +58,7 @@ function Editor({ modelId }: { modelId: Id }) {
       {diff?.modelId === modelId && <div className="strip"><span>{diff.title}</span><span className="legend"><i className="added" />Added<i className="changed" />Changed<i className="moved" />Moved</span><button className="link" onClick={() => ui.dialog('diff')}>{plural(diff.diff.changes.length + diff.diff.model.length, 'difference')}</button><span className="grow" /><button className="link" onClick={() => ui.set({ diff: undefined })}>Stop comparing</button></div>}
       <div className="editor-main">
         {matrix ? <MatrixEditor modelId={modelId} /> : <>
-          {mode !== 'steps' && p.showPalette && <Palette modelId={modelId} />}
+          {mode !== 'steps' && p.showPalette && !locked && <Palette modelId={modelId} />}
           {mode !== 'steps' && <Canvas modelId={modelId} />}
           {mode !== 'diagram' && steps && <div className={`steps-pane ${mode}`}><StepTable modelId={modelId} /></div>}
         </>}
@@ -96,8 +98,7 @@ function Toolbar({ modelId, mode, setMode, steps }: { modelId: Id; mode: Mode; s
         { label: 'Export…', run: () => ui.dialog('export', { modelIds: [modelId] }) }, { label: 'Print…', disabled: matrix, run: () => ui.dialog('export', { modelIds: [modelId], print: true }) }]}><FilePlus2 size={16} /><span>Model</span><ChevronDown size={13} /></MenuButton>
       {steps && <Button kind="ghost" onClick={() => ui.set({ panel: 'simulation' })}>Simulate</Button>}
       <span className="grow" />
-      {locked && <span className="locked" data-tip={locked}>{locked}</span>}
-      <span className={`status ${model.status}`}>{statusName(model.status)}</span>
+      {!p.showInspector && <>{locked && <span className="locked" data-tip={locked}>{locked}</span>}<span className={`status ${model.status}`}>{statusName(model.status)}</span></>}
       <IconButton label={p.showInspector ? 'Hide properties (Alt+2)' : 'Show properties (Alt+2)'} active={p.showInspector} onClick={() => prefs.set({ showInspector: !p.showInspector })}><PanelRight size={16} /></IconButton>
     </div>
   )

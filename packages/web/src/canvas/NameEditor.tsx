@@ -1,3 +1,4 @@
+import { lower } from '../lib/text.ts'
 import { useMemo, useState } from 'react'
 import { nameOf, normalize, objectTypes, setAttribute, showDefinition, symbolOf, type Id } from '@pd/core'
 import { label } from '../lib/actions.ts'
@@ -38,7 +39,7 @@ export function NameEditor({ occId, box, scale, seed, onDone }: { occId: Id; box
         }} />
       {(hits.length > 0 || uses > 1 || !text) && (
         <div className="suggest" onMouseDown={e => e.preventDefault()}>
-          {hits.length > 0 && <div className="suggest-head">Use an existing {objectTypes.get(def.type)?.name.toLowerCase()}</div>}
+          {hits.length > 0 && <div className="suggest-head">Use an existing {lower(objectTypes.get(def.type)?.name ?? 'object')}</div>}
           {hits.map((h, i) => <button key={h.o.id} type="button" className={i === active ? 'on' : ''} onClick={() => finish(undefined, i)}><span dir="auto">{label(h.o)}</span><small>{ws.repo.occsOfDef(h.o.id).length || 'not'} used</small></button>)}
           {same && <button type="button" className={active === -2 ? 'on' : ''} onClick={() => finish(undefined, -2)}><span>Create a separate one with this name</span></button>}
           {uses > 1 && <div className="suggest-note">Renames it in all {uses} places</div>}

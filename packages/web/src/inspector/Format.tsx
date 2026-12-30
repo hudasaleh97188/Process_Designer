@@ -1,3 +1,4 @@
+import { lower } from '../lib/text.ts'
 import { useState } from 'react'
 import { AlignCenter, AlignLeft, AlignRight, Bold, Plus, X } from 'lucide-react'
 import { attributeTypes, changeSymbol, objectTypes, symbolOf, templateFrom, templates, type Anchor, type AttrPlacement, type Id, type Style } from '@pd/core'
@@ -55,7 +56,7 @@ function Placements({ ids, modelId }: { ids: Id[]; modelId: Id }) {
       {adding && <select aria-label="Attribute" autoFocus value="" onChange={e => { save([...list, { attr: e.target.value, at: 'below' }]); setAdding(false) }}><option value="" disabled>Choose an attribute</option>{attrs.filter(a => !list.some(p => p.attr === a)).map(a => <option key={a} value={a}>{attributeTypes.get(a)!.name}</option>)}</select>}
       {list.map((p, i) => <div key={p.attr} className="placement"><span>{attributeTypes.get(p.attr)?.name}</span><select aria-label="Position" value={p.at} onChange={e => save(list.map((q, j) => (j === i ? { ...q, at: e.target.value as Anchor } : q)))}>{PLACES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select><IconButton label="With its name" active={!!p.withName} onClick={() => save(list.map((q, j) => { if (j !== i) return q; const n = { ...q }; if (q.withName) delete n.withName; else n.withName = true; return n }))}>Aa</IconButton><IconButton label="Do not show" onClick={() => save(list.filter((_, j) => j !== i))}><X size={13} /></IconButton></div>)}
       {!list.length && !adding && <p className="muted">Only the name is shown.</p>}
-      {same.length > ids.length && <div><Button small onClick={() => save(list, same.map(o => o.id))}>Same for all {objectTypes.get(def.type)?.plural.toLowerCase()} here</Button></div>}
+      {same.length > ids.length && <div><Button small onClick={() => save(list, same.map(o => o.id))}>Same for all {lower(objectTypes.get(def.type)?.plural ?? 'object')} here</Button></div>}
     </section>
   )
 }

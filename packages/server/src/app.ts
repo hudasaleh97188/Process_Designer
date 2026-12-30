@@ -90,7 +90,7 @@ export async function buildApp(config: Config): Promise<FastifyInstance & { stor
     settingUp = true
     try {
       const u = await accounts.create({ ...b, role: 'admin' })
-      if (b.sample !== false) createDatabase('Example: Meridian Supplies', 'A fictional wholesaler. Shows every model type.', await sampleEntities({ locale: 'en', user: u.name, userId: u.id, now: Date.now() }))
+      if (b.sample !== false) await createSample('Example: Meridian Supplies', 'A fictional wholesaler. Shows every model type.', u)
       setCookie(req, reply, accounts.open(u.id))
       return { user: me(u) }
     } finally { settingUp = false }
@@ -129,6 +129,14 @@ export async function buildApp(config: Config): Promise<FastifyInstance & { stor
     })
     return id
   }
+  /** Example data arrives with its approvals: published models are on the portal, others wait for a review. */
+  async function createSample(name: string, description: string, user: User, level: Level = 'write'): Promise<string> {
+    const w = accounts.who(user), entities = await sampleEntities({ locale: 'en', user: user.name, userId: user.id, now: Date.now() })
+    const status = new Map(entities.flatMap(e => (e.kind === 'model' ? [[e.id, e.status] as const] : [])))
+    const id = createDatabase(name, description, entities.map(e => (e.kind === 'model' && e.status === 'review' ? { ...e, status: 'draft' as const } : e)), level), d = database(id)
+    for (const [m, s] of status) { if (s === 'published') d.publish(w, m); if (s === 'review') d.requestReview(w, { modelId: m, note: 'Please check the approval step and the three-way match.' }) }
+    return id
+  }
   app.get('/api/databases', async req => {
     const w = who(req)
     return store.all('SELECT * FROM databases ORDER BY name COLLATE NOCASE').flatMap(r => {
@@ -140,9 +148,11 @@ export async function buildApp(config: Config): Promise<FastifyInstance & { stor
   app.post('/api/databases', async req => {
     admin(req)
     const b = body(req)
-    const entities = b.source === 'sample' ? await sampleEntities({ locale: 'en', user: req.user!.name, userId: req.user!.id, now: Date.now() }) : Array.isArray(b.entities) ? (b.entities as Entity[]) : []
-    // Names of people come from this server, not from the file.
-    return { id: createDatabase(text(b.name), text(b.description), entities.map(e => { if ((e.kind === 'model' || e.kind === 'obj' || e.kind === 'group') && e.lock) { const c = { ...e }; delete c.lock; return c } return e }), LEVELS.includes(b.everyone as Level) ? (b.everyone as Level) : 'write') }
+    const level = LEVELS.includes(b.everyone as Level) ? (b.everyone as Level) : 'write'
+    if (b.source === 'sample') return { id: await createSample(text(b.name), text(b.description), req.user!, level) }
+    // Locks name people of another server, and approvals were given there.
+    const entities = (Array.isArray(b.entities) ? (b.entities as Entity[]) : []).map(e => { if (e?.kind !== 'model' && e?.kind !== 'obj' && e?.kind !== 'group') return e; const c = { ...e }; delete c.lock; if (c.kind === 'model') c.status = c.status === 'retired' ? 'retired' : 'draft'; return c })
+    return { id: createDatabase(text(b.name), text(b.description), entities, level) }
   })
   app.patch('/api/databases/:db', async req => { const d = db(req, 'manage'), b = body(req); if (!text(b.name).trim()) throw new Refused(400, 'The database needs a name'); store.run('UPDATE databases SET name = ?, description = ? WHERE id = ?', text(b.name).trim().slice(0, 200), text(b.description).slice(0, 2000), d.id); return {} })
   app.delete('/api/databases/:db', async req => {

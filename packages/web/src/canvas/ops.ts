@@ -81,10 +81,17 @@ export async function arrange(ws: Workspace, modelId: Id, dir?: 'DOWN' | 'RIGHT'
 }
 
 /** Symbols worth offering next to an object: what carries the model on first, then one per kind of detail. */
-export function nextSymbols(ws: Workspace, model: ModelEntity, objType: string): { main: SymbolDef[]; all: SymbolDef[] } {
+export function nextSymbols(ws: Workspace, model: ModelEntity, objType: string, occId?: Id): { main: SymbolDef[]; all: SymbolDef[] } {
   const mt = modelType(model.type), all = connectableSymbols(model.type, objType, activeFilter(ws)), main: SymbolDef[] = [], seen = new Set<string>()
   const forward = (s: SymbolDef) => allowedConnections(model.type, objType, s.type).some(c => c.tag === 'flow' || !mt.structural.includes('function'))
   for (const s of all) if (mt.structural.includes(s.type) && forward(s) && !seen.has(s.type) && !/Start/.test(s.id)) { seen.add(s.type); main.push(s) }
+  if (mt.family === 'epc') {
+    // Events and functions take turns; after a rule it depends on what comes before it.
+    let before = objType, at = occId
+    for (let i = 0; before === 'rule' && at && i < 20; i++) { at = ws.repo.cxosTo(at)[0]?.srcOcc; before = ws.repo.as('obj', ws.repo.as('occ', at)?.defId)?.type ?? '' }
+    const order = before === 'event' ? ['function', 'rule', 'event'] : ['event', 'rule', 'function'], rank = (s: SymbolDef) => { const i = order.indexOf(s.type); return i < 0 ? 9 : i }
+    main.sort((a, b) => rank(a) - rank(b))
+  }
   if (mt.structural.includes(objType)) for (const t of ['role', 'orgUnit', 'infoCarrier', 'application', 'risk', 'kpi', 'control']) { const s = all.find(q => q.type === t); if (s && !seen.has(s.type) && main.length < 6) { seen.add(s.type); main.push(s) } }
   return { main: main.length ? main.slice(0, 6) : all.slice(0, 5), all }
 }

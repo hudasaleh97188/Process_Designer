@@ -1,3 +1,4 @@
+import { lower } from '../lib/text.ts'
 import { useEffect, useRef, useState } from 'react'
 import { ExternalLink } from 'lucide-react'
 import { attributeTypes, displayValue, isLocalized, parseDuration, setAttribute, type AttrValue, type Id } from '@pd/core'
@@ -28,7 +29,7 @@ export function AttributeInput({ id, attr, autoFocus, onDone, disabled, labelled
     else if (t.type === 'number' || t.type === 'percent' || t.type === 'money') { const n = Number(raw.replace(/[\s,]/g, '')); if (!Number.isFinite(n)) { setBad('Write a number'); return } value = n }
     else if (t.type === 'bool') value = raw === 'true'
     setBad('')
-    ws.run(`Changed ${t.name.toLowerCase()}`, d => { for (const i of ids) setAttribute(d, { id: i, attr, value }, ws.ctx()); return true })
+    ws.run(`Changed ${lower(t.name)}`, d => { for (const i of ids) setAttribute(d, { id: i, attr, value }, ws.ctx()); return true })
     onDone?.()
   }
   const dir = LOCALES.find(l => l.id === locale)?.dir

@@ -1,3 +1,4 @@
+import { lower } from './text.ts'
 import {
   assignModel, createGroup, createModel, createObject, createObjectVariant, deleteItems, duplicateModel, modelType, nameOf, objectTypes, setAttribute, textOf, type CopyMode, type Entity, type Id, type ModelStatus,
 } from '@pd/core'
@@ -14,7 +15,7 @@ export const label = (e: Entity | undefined): string => {
   const l = prefs.get().locale
   if (e.kind === 'obj' && e.restricted) return 'No access'
   if ('attrs' in e) { const n = nameOf(e, l); if (n) return n }
-  return e.kind === 'model' ? `Untitled ${modelType(e.type).name}` : e.kind === 'obj' ? `Unnamed ${objectTypes.get(e.type)?.name.toLowerCase() ?? 'object'}` : e.kind === 'group' ? 'Unnamed folder' : e.kind === 'config' ? e.name : ''
+  return e.kind === 'model' ? `Untitled ${modelType(e.type).name}` : e.kind === 'obj' ? `Unnamed ${lower(objectTypes.get(e.type)?.name ?? 'object')}` : e.kind === 'group' ? 'Unnamed folder' : e.kind === 'config' ? e.name : ''
 }
 export const modelPath = (ws: Workspace, id: Id) => `/d/${ws.id}/m/${id}`
 
