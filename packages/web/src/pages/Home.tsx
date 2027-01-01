@@ -24,6 +24,7 @@ export function Home({ me, signOut }: { me: Me; signOut: () => void }) {
               <a {...link(`/d/${d.id}`)}><strong>{d.name}</strong>{d.description && <span className="muted">{d.description}</span>}<span className="facts">{plural(d.models, 'model')}<i />{plural(d.objects, 'object')}<i />Changed {ago(d.updatedAt)}{d.online > 0 && <><i /><b className="online">{plural(d.online, 'person', 'people')} working</b></>}</span></a>
               <Button kind="ghost" onClick={() => go(`/p/${d.id}`)}>Open portal</Button>
               <MenuButton label={`More for ${d.name}`} align="end" className="icon-btn" items={[
+                me.role==='admin' && { label:d.offline?'Disable desktop offline access':'Allow desktop offline access',run:()=>{void api('PUT','/databases/'+d.id+'/offline',{enabled:!d.offline}).then(load,(e:Error)=>toast(e.message,'error'))} },
                 { label: 'Rename…', icon: <Pencil size={14} />, disabled: d.level !== 'manage', run: () => setDialog({ kind: 'edit', db: d }) },
                 { label: 'Download a copy', icon: <Download size={14} />, run: () => { location.href = `/api/databases/${d.id}/export` } },
                 { label: 'Download as ARIS XML', icon: <Download size={14} />, run: () => { location.href = `/api/databases/${d.id}/export?format=aml` } },

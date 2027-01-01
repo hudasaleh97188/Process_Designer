@@ -47,7 +47,7 @@ export function NameEditor({ occId, box, scale, seed, onDone }: { occId: Id; box
           {hits.length > 0 && <div className="suggest-head">Use an existing {lower(objectTypes.get(def.type)?.name ?? 'object')}</div>}
           {hits.map((h, i) => <button key={h.o.id} type="button" className={i === active ? 'on' : ''} onClick={() => finish(undefined, i)}><span dir="auto">{label(h.o)}</span><small>{ws.repo.occsOfDef(h.o.id).length || 'not'} used</small></button>)}
           {same && <button type="button" className={active === -2 ? 'on' : ''} onClick={() => finish(undefined, -2)}><span>Create a separate one with this name</span></button>}
-          {uses > 1 && <div className="suggest-note">Renames it in all {uses} places</div>}
+          {uses > 1 && <div className="suggest-note">Renames it in all {uses} places · {[...new Set(ws.repo.occsOfDef(def.id).map(o=>label(ws.repo.get(o.modelId))))].slice(0,3).join(", ")}</div>}
           {!text && !hits.length && objectTypes.get(def.type)?.naming && <div className="suggest-note">{objectTypes.get(def.type)!.naming}</div>}
         </div>
       )}

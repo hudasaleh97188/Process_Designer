@@ -84,7 +84,7 @@ function StatusSelect({ id }: { id: Id }) {
   const ws = useWs(), m = useRepo([id], () => ws.repo.as('model', id), [id])
   if (!m) return null
   const manage = ws.access.can(m, 'manage'), write = ws.access.can(m, 'write')
-  if (!write) return <span className={`status ${m.status}`}>{STATUS[m.status]}</span>
+  if (!write || ws.desktop) return <span className={`status ${m.status}`}>{STATUS[m.status]}</span>
   return <select className={`status ${m.status}`} aria-label="Status" value={m.status} onChange={e => { const v = e.target.value as typeof m.status; if (v === 'review') ui.dialog('review', { modelId: id }); else if (v === 'published') ui.dialog('publish', { modelId: id }); else if (m.status === 'published' && v === 'draft') setStatus(ws, id, 'draft'); else setStatus(ws, id, v) }}>
     {(Object.keys(STATUS) as (keyof typeof STATUS)[]).map(s => <option key={s} value={s} disabled={s !== m.status && !manage && (s === 'approved' || s === 'published' || s === 'retired' || (m.status !== 'draft' && s === 'draft' && m.status !== 'published' && m.status !== 'review'))}>{STATUS[s]}</option>)}
   </select>

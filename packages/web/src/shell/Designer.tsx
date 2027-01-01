@@ -1,3 +1,5 @@
+import { ModelTrail } from './Guide.tsx'
+import { savedIds } from '../lib/library.ts'
 import { useEffect, useMemo, useState } from 'react'
 import { ChevronDown, ChevronUp, CircleAlert, Columns2, FilePlus2, Info, ListOrdered, PanelLeft, PanelRight, Redo2, TriangleAlert, Undo2, Wand2, Workflow, X, Eye } from 'lucide-react'
 import { checkModel, modelType, profileOf, type Id, type Issue } from '@pd/core'
@@ -5,7 +7,7 @@ import { alignItems } from '../canvas/menus.tsx'
 import { Canvas } from '../canvas/Canvas.tsx'
 import { arrange, canvas } from '../canvas/ops.ts'
 import { Palette } from '../canvas/Palette.tsx'
-import { closeTab, duplicate, label, openModel } from '../lib/actions.ts'
+import { closeTab, duplicate, label, openModel, startDraft } from '../lib/actions.ts'
 import { ago, plural, useDebounced, useModel, useRepo, useTopics, useWs } from '../lib/hooks.ts'
 import { ModelIcon } from '../lib/icons.tsx'
 import { prefs, usePrefs } from '../lib/prefs.ts'
@@ -23,7 +25,7 @@ export const profileFor = (ws: Workspace) => { const s = ws.repo.configs('settin
 
 export function Designer({ modelId }: { modelId: Id | undefined }) {
   const model = useModel(modelId)
-  return <div className="designer"><ModelTabs />{!modelId ? <Overview /> : model ? <Editor key={modelId} modelId={modelId} /> : <Empty title="This model does not exist"><p>It may have been deleted, or you may not have access to it.</p></Empty>}</div>
+  return <div className="designer"><ModelTabs />{!modelId ? <Overview /> : model ? <><ModelTrail model={model} /><Editor key={modelId} modelId={modelId} /></> : <Empty title="This model does not exist"><p>It may have been deleted, or you may not have access to it.</p></Empty>}</div>
 }
 
 function ModelTabs() {
@@ -79,6 +81,8 @@ function Toolbar({ modelId, mode, setMode, steps }: { modelId: Id; mode: Mode; s
   const ws = useWs(), model = useModel(modelId)!, p = usePrefs()
   useTopics(['~undo', '~status'])
   const matrix = model.type === 'matrix', locked = ws.lockedBecause(modelId)
+  const workflow = ws.desktop?.workflowBlocked ?? false
+  const shared = !ws.desktop?.local
   const selection = useUi(s => s.selection)
   return (
     <div className="toolbar" role="toolbar" aria-label="Model">
@@ -92,11 +96,17 @@ function Toolbar({ modelId, mode, setMode, steps }: { modelId: Id; mode: Mode; s
           { label: 'Fit to window', keys: 'Ctrl+0', run: () => canvas.current?.fit() }, { label: 'Actual size', run: () => canvas.current?.zoom(1) }, 'line',
           { label: 'Only the main flow', checked: false, run: () => { const mt = modelType(model.type); ui.set({ spotlight: new Set(ws.repo.occsIn(modelId).filter(o => mt.structural.includes(ws.repo.as('obj', o.defId)?.type ?? '')).map(o => o.id)) }) } }, { label: 'Show everything', run: () => ui.set({ spotlight: undefined }) }]}><Eye size={16} /><span>View</span><ChevronDown size={13} /></MenuButton></>}
       <MenuButton label="Model" className="btn ghost" items={() => [
-        { label: 'Save a version…', run: () => ui.dialog('version', { modelId }) }, { label: 'Ask for a review…', disabled: model.status !== 'draft', run: () => ui.dialog('review', { modelId }) }, { label: 'Publish to the portal…', disabled: !ws.access.can(model, 'manage') && 'Only managers publish directly', run: () => ui.dialog('publish', { modelId }) }, 'line',
+        shared && model.status !== 'review' && model.status !== 'draft' && {
+          label:'Start a new draft', disabled:workflow || !ws.access.can(model,'write'), run:()=>{void startDraft(ws,modelId)}
+        },
+        shared && { label: 'Save a version…', disabled:workflow, run: () => ui.dialog('version', { modelId }) },
+        shared && { label: 'Ask for a review…', disabled:workflow || model.status !== 'draft', run: () => ui.dialog('review', { modelId }) },
+        shared && { label: 'Publish to the portal…', disabled:workflow || model.status==='review' || (!ws.access.can(model, 'manage') && 'Only managers publish directly'), run: () => ui.dialog('publish', { modelId }) },
+        'line',
         { label: 'Compare…', run: () => ui.dialog('compare', { a: modelId }) }, { label: 'Copy', items: [{ label: 'With the same objects', run: () => duplicate(ws, modelId, 'occurrence') }, { label: 'With new objects', run: () => duplicate(ws, modelId, 'definition') }, { label: 'As a variant', run: () => duplicate(ws, modelId, 'variant') }] },
         steps && modelType(model.type).family === 'epc' && { label: 'Convert to BPMN…', run: () => ui.dialog('convert', { modelId }) }, 'line',
         { label: 'Export…', run: () => ui.dialog('export', { modelIds: [modelId] }) }, { label: 'Print…', keys: 'Ctrl+P', disabled: matrix, run: () => ui.dialog('export', { modelIds: [modelId], print: true }) }]}><FilePlus2 size={16} /><span>Model</span><ChevronDown size={13} /></MenuButton>
-      {steps && <Button kind="ghost" onClick={() => { prefs.set({ panel: Math.max(p.panel, 340) }); ui.set({ panel: 'simulation' }) }}>Simulate</Button>}
+      {!p.simple && steps && <Button kind="ghost" onClick={() => { prefs.set({ panel: Math.max(p.panel, 340) }); ui.set({ panel: 'simulation' }) }}>Simulate</Button>}
       <span className="grow" />
       {!p.showInspector && <>{locked && <span className="locked" data-tip={locked}>{locked}</span>}<span className={`status ${model.status}`}>{statusName(model.status)}</span></>}
       <IconButton label={p.showInspector ? 'Hide properties (Alt+2)' : 'Show properties (Alt+2)'} active={p.showInspector} onClick={() => prefs.set({ showInspector: !p.showInspector })}><PanelRight size={16} /></IconButton>
@@ -118,15 +128,20 @@ function StatusBar({ modelId, issues, matrix }: { modelId: Id; issues: Issue[]; 
 /** First page of a database: where to begin or go on. */
 function Overview() {
   const ws = useWs(), [all, setAll] = useState(false)
-  const models = useRepo(['kind:model', 'kind:occ'], () => ws.repo.ofKind('model').filter(m => !m.masterId), [])
+  const models = useRepo(['kind:model', 'kind:occ'], () => ws.repo.ofKind('model').filter(m => ws.desktop?.local || !m.masterId), [])
   const landscape = models.filter(m => m.type === 'vacd' && !ws.repo.assignmentsTo(m.id).length)
   const recent = [...models].sort((a, b) => b.createdAt - a.createdAt)
   const reviews = models.filter(m => m.status === 'review'), mine = ws.repo.ofKind('comment').filter(c => c.status === 'open' && !c.replyTo)
-  if (!models.length) return <Empty title="No models yet"><p>Create the first model, or import one from ARIS or a BPMN tool.</p><div className="row center"><Button kind="primary" onClick={() => ui.dialog('new-model', {})}>New model</Button><Button onClick={() => ui.dialog('import', {})}>Import file</Button></div></Empty>
+  const {simple} = usePrefs()
+  const assisted = ws.desktop?.local && <Button onClick={()=>ui.dialog('assistant')}>Assisted design</Button>
+  const advanced = simple && <Button onClick={()=>prefs.set({simple:false})}>Show advanced tools</Button>
+  const guide = ws.repo.ofKind('group').some(g=>ws.access.can(g,'write')) && <Button onClick={()=>ui.dialog('guide')}>Build from steps</Button>
+  if (!models.length) return <Empty title="No models yet"><p>Create the first model, or import one from ARIS or a BPMN tool.</p><div className="row center"><Button kind="primary" onClick={() => ui.dialog('new-model', {})}>New model</Button><Button onClick={() => ui.dialog('import', {})}>Import file</Button>{guide}{assisted}{advanced}</div></Empty>
   const row = (id: Id) => { const m = ws.repo.need('model', id); return <li key={id}><button onClick={() => openModel(ws, id)}><ModelIcon type={m.type} size={17} /><span><strong dir="auto">{label(m)}</strong><small>{modelType(m.type).name}</small></span><span className={`status ${m.status}`}>{statusName(m.status)}</span></button></li> }
   return (
     <div className="overview"><div>
-      <div className="home-head"><h1>Models</h1><Button kind="primary" onClick={() => ui.dialog('new-model', {})}>New model</Button></div>
+      <div className="home-head"><h1>Models</h1><div className="row">{advanced}{assisted}{guide}<Button kind="primary" onClick={() => ui.dialog('new-model', {})}>New model</Button></div></div>
+      {(['favorites','recent'] as const).map(list=>{const ids=savedIds(ws,list);return ids.length>0 && <section key={list}><h2>{list==='favorites'?'Favorites':'Recently opened'}</h2><ul className="model-list">{ids.map(row)}</ul></section>})}
       {landscape.length > 0 && <section><h2>Start here</h2><ul className="model-list">{landscape.map(m => row(m.id))}</ul></section>}
       {reviews.length > 0 && <section><h2>Waiting for review</h2><ul className="model-list">{reviews.map(m => row(m.id))}</ul></section>}
       {mine.length > 0 && <section><h2>Open comments</h2><ul className="model-list">{mine.slice(0, 5).map(c => { const t = ws.repo.get(c.targetId), at = t?.kind === 'model' ? t.id : ws.repo.occsOfDef(c.targetId)[0]?.modelId; return <li key={c.id}><button onClick={() => { if (at) openModel(ws, at, t?.kind === 'obj' ? ws.repo.occsOfDef(t.id).filter(o => o.modelId === at).map(o => o.id) : []); ui.dialog('inspector-tab', { tab: 'comments' }) }}><span><strong dir="auto">{c.text}</strong><small>{c.author} on {label(t)}, {ago(c.at)}</small></span></button></li> })}</ul></section>}

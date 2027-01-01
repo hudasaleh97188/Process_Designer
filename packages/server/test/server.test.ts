@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { WebSocket } from 'ws'
-import { compose, connect, createGroup, createModel, createObject, nameOf, placeObject, Repo, setAttribute, type Draft, type Entity, type Op } from '@pd/core'
+import { assignModel, compose, connect, createGroup, createModel, createObject, nameOf, placeObject, Repo, setAttribute, type Draft, type Entity, type Op } from '@pd/core'
+import { archiveDatabase, verifyBackup } from '../src/backup.ts'
+import { LiveDatabase } from '../src/live.ts'
 import { buildApp, type Config } from '../src/app.ts'
 
 type App = Awaited<ReturnType<typeof buildApp>>
@@ -100,6 +102,21 @@ describe('accounts', () => {
     expect((await d.post('/api/databases', { name: 'x' })).status).toBe(403)
     expect((await d.call('PATCH', `/api/users/${d.id}`, { role: 'admin' })).status).toBe(403)
   })
+  it('ends only the signed-out browser session and closes other editors on password change', async () => {
+    const {app,admin}=await start(), db=await newDb(admin)
+    const other=new Client(app)
+    await other.ok('POST','/api/login',{login:'admin',password:PW})
+    const a=await editor(app,admin,db), b=await editor(app,other,db)
+    const closed=(ws:WebSocket)=>new Promise<number>(resolve=>ws.once('close',resolve))
+    const first=closed(a.ws)
+    await admin.ok('POST','/api/logout')
+    expect(await first).toBe(4000)
+    expect(b.ws.readyState).toBe(WebSocket.OPEN)
+    const second=closed(b.ws)
+    await other.ok('POST','/api/me/password',{current:PW,password:'a new password for this test'})
+    expect(await second).toBe(4000)
+  })
+
   it('ends sessions on logout, password change and deactivation; keeps one administrator', async () => {
     const { app, admin } = await start()
     const d = await join_(app, admin, 'dora')
@@ -323,6 +340,103 @@ describe('versions, review and portal', () => {
     expect(JSON.stringify(p.entities)).toContain('First'); expect(JSON.stringify(p.entities)).not.toContain('Changed')
     await expect(b.edit(d => d.set(m, 'status', 'approved'))).rejects.toThrow(/approve/)
   })
+  it('uses the selected publication when a shared object has different published names', async () => {
+    const {app,admin}=await start(), db=await newDb(admin), w=await editor(app,admin,db)
+    const base='/api/databases/'+db
+    const [first, second, defId] = await w.edit(d => {
+      const model = (name:string) => createModel(d,{name,type:'epc',groupId:rootOf(d.repo)},ctx)
+      const a=model('First'), b=model('Second')
+      const occ=placeObject(d,{modelId:a,symbol:'function',name:'Buy',x:100,y:100},ctx)
+      const defId=d.repo.need('occ',occ).defId
+      placeObject(d,{modelId:b,symbol:'function',defId,x:100,y:100},ctx)
+      return [a,b,defId] as const
+    })
+    await admin.ok('POST',base+'/publish',{modelId:first})
+    await w.edit(d=>setAttribute(d,{id:defId,attr:'name',value:'Order',},ctx))
+    await admin.ok('POST',base+'/publish',{modelId:second})
+    for(const [model,expected] of [[first,'Buy'],[second,'Order']] as const) {
+      const result=await admin.ok('GET',base+'/portal?model='+model)
+      expect(new Repo(result.entities).need('obj',defId).attrs.name).toEqual({en:expected})
+    }
+  })
+  it('freezes detail links and folder names and checks target visibility and review content', async () => {
+    const {app,admin}=await start(), db=await newDb(admin), w=await editor(app,admin,db)
+    const base='/api/databases/'+db
+    const [main,detail,ownerId,groupId]=await w.edit(d=>{
+      const groupId=createGroup(d,{parentId:rootOf(d.repo),name:'Original folder'},ctx)
+      const main=createModel(d,{name:'Parent',groupId,type:'epc'},ctx)
+      const detail=createModel(d,{name:'Child',groupId,type:'epc'},ctx)
+      const o=placeObject(d,{modelId:main,symbol:'function',name:'Order',x:150,y:150},ctx)
+      return [main,detail,d.repo.need('occ',o).defId,groupId] as const
+    })
+    const portal=async()=>new Repo((await admin.ok('GET',base+'/portal?model='+main)).entities)
+    const publish=(modelId:string)=>admin.ok('POST',base+'/publish',{modelId})
+    await publish(main)
+    await publish(detail)
+    await admin.ok('POST',base+'/tx',{ops:[{t:'set',id:main,p:['status'],v:'draft'}]})
+    await admin.ok('POST',base+'/reviews',{modelId:main})
+    const [review]=await admin.ok('GET',base+'/reviews')
+    expect((await admin.call('DELETE',base+'/versions/'+review.versionId)).status).toBe(409)
+    const link=await w.edit(d=>assignModel(d,{ownerId,modelId:detail}))
+    await w.edit(d=>setAttribute(d,{id:groupId,attr:'name',value:'Draft folder'},ctx))
+    const seen=await portal()
+    expect(seen.assignmentsOf(ownerId)).toHaveLength(0)
+    expect(nameOf(seen.need('group',groupId))).toBe('Original folder')
+    expect((await admin.post(base+'/reviews/'+review.id,{decision:'publish'})).status).toBe(409)
+    await admin.ok('POST',base+'/reviews/'+review.id,{decision:'reject'})
+    await publish(main)
+    await w.edit(d=>d.del(link))
+    expect((await portal()).assignmentsOf(ownerId)).toMatchObject([{modelId:detail}])
+    await admin.ok('POST',base+'/withdraw',{modelId:detail})
+    expect((await portal()).assignmentsOf(ownerId)).toHaveLength(0)
+  })
+
+  it('rolls back in-memory status and emits no live events if the outer transaction fails', async () => {
+    const {app,admin}=await start(), db=await newDb(admin), w=await editor(app,admin,db)
+    const model=await w.edit(d=>createModel(d,{name:'Draft',groupId:rootOf(d.repo),type:'epc'},ctx))
+    const live=new LiveDatabase(app.store,db)
+    const who={id:'manager',name:'Manager',role:'admin' as const,teams:[]}
+    const events:string[]=[]
+    live.join({id:'listener',who,presence:{},send:m=>events.push(m.t),close:()=>{}})
+    events.length=0
+    const seq=live.seq
+    expect(()=>app.store.transaction(()=>{
+      live.publish(who,model)
+      throw Error('Abort publication')
+    })).toThrow('Abort publication')
+    expect(events).toEqual([])
+    expect(live.seq).toBe(seq)
+    expect(live.repo.need('model',model).status).toBe('draft')
+    expect(live.versions(who)).toHaveLength(0)
+    expect(live.portal(who).models).toHaveLength(0)
+    live.publish(who,model)
+    expect(events).toContain('tx')
+    expect(live.seq).toBe(seq+1)
+    expect(live.portal(who).models).toHaveLength(1)
+  })
+
+  it('limits new drafts to authorized writers outside review and preserves the publication', async () => {
+    const { app, admin } = await start()
+    const db = await newDb(admin), base = '/api/databases/' + db
+    const author = await join_(app, admin, 'author'), reader = await join_(app, admin, 'reader', 'viewer')
+    const b = await editor(app, author, db)
+    const modelId = await b.edit(d => createModel(d, { groupId: rootOf(b.repo), type: 'epc', name: 'Travel' }, ctx))
+    const draft = (client: Client, expected = 'published') => client.post(base + '/draft', { modelId, expected })
+    await author.ok('POST', base + '/reviews', { modelId })
+    expect((await draft(author, 'review')).status).toBe(409)
+    const [review] = await admin.ok('GET', base + '/reviews')
+    await admin.ok('POST', base + '/reviews/' + review.id, { decision: 'publish' })
+    expect((await draft(reader)).status).toBe(403)
+    expect((await draft(author, 'approved')).status).toBe(409)
+    expect((await draft(author)).status).toBe(200)
+    await b.until(() => b.repo.need('model', modelId).status === 'draft')
+    expect((await draft(author)).status).toBe(409)
+    await b.edit(d => setAttribute(d, { id: modelId, attr: 'name', value: 'Unpublished' }, ctx))
+    const portal = await reader.ok('GET', base + '/portal')
+    expect(portal.models).toMatchObject([{ id: modelId }])
+    expect(JSON.stringify(portal.entities)).toContain('Travel')
+    expect(JSON.stringify(portal.entities)).not.toContain('Unpublished')
+  })
   it('requires a second person when the database says so', async () => {
     const { app, admin } = await start()
     const db = await newDb(admin)
@@ -387,12 +501,26 @@ describe('automation and storage', () => {
     const db = (await c.ok('GET', '/api/databases'))[0].id
     const a = await editor(app, c, db)
     const g = await a.edit(d => createGroup(d, { parentId: rootOf(a.repo), name: 'Kept' }, ctx))
+    const model = await a.edit(d=>createModel(d,{name:'Recover me',groupId:g,type:'epc'},ctx))
+    await c.ok('POST','/api/databases/'+db+'/publish',{modelId:model})
+    await a.until(()=>a.repo.need('model',model).status==='published')
     const before = canonical(a.repo)
     const backup = await app.inject({ method: 'GET', url: '/api/backup', headers: { cookie: c.cookie, host: 'localhost' } })
     expect(backup.rawPayload.subarray(0, 15).toString()).toBe('SQLite format 3')
+    expect(backup.headers['cache-control']).toBe('no-store')
+    const archive = await archiveDatabase(file,join(dir,'archive'))
+    expect(archive.counts.published).toBeGreaterThan(0)
+    expect(verifyBackup(archive.file).counts).toEqual(archive.counts)
+    // Restore the actual response in a new file, excluding subsequent writes.
+    await a.edit(d=>createGroup(d,{parentId:g,name:'After backup'},ctx))
     a.ws.terminate(); await app.close()
-    const again = await buildApp({ file }); stop.push(() => again.close())
-    const d = new Client(again); d.cookie = c.cookie
+    const restored=join(dir,'restored.db')
+    writeFileSync(restored,backup.rawPayload)
+    expect(verifyBackup(restored).counts).toEqual(archive.counts)
+    const again = await buildApp({ file:restored }); stop.push(() => again.close())
+    const d = new Client(again)
+    await d.ok('POST','/api/login',{login:'admin',password:PW})
+    expect((await d.ok('GET','/api/databases/'+db+'/portal')).models).toContainEqual(expect.objectContaining({id:model}))
     const repo = new Repo((await d.ok('GET', `/api/databases/${db}/export`)).entities as Entity[])
     expect(repo.has(g)).toBe(true); expect(canonical(repo)).toBe(before)
   })
@@ -406,5 +534,111 @@ describe('automation and storage', () => {
     await admin.call('DELETE', `/api/databases/${copy}`)
     expect((await admin.get(`/api/databases/${copy}/export`)).status).toBe(404)
     for (const u of ['export?format=aml', 'reports/raci', 'reports/steps?format=xlsx', 'issues', 'portal', 'versions', 'reviews']) expect((await admin.get(`/api/databases/${db.id}/${u}`)).status, u).toBe(200)
+  })
+})
+
+describe('desktop synchronization', () => {
+  it('restricts downloads, merges independent fields, detects conflicts and retries exactly once', async () => {
+    const {app,admin}=await start()
+    const db=await newDb(admin), bob=await join_(app,admin,'bob')
+    const base='/api/databases/'+db
+    const pull=()=>bob.ok('GET',base+'/sync')
+    const first=await pull()
+    expect(first.offline).toBe(false)
+    expect((await bob.call('PUT',base+'/offline',{enabled:true})).status).toBe(403)
+    const repo=new Repo(first.entities)
+    const id=rootOf(repo)
+    const change=(field:string,value:string)=>{
+      const ops:Op[]=[{t:'set',id,p:['attrs',field,'en'],v:value}]
+      const before=repo.apply(ops)
+      repo.apply(before)
+      return {ops,before,id:randomUUID(),userId:bob.id,cached:true,label:field}
+    }
+    // Ordinary authors can change objects but cannot rename the database root.
+    const populate=compose(repo,d=>createObject(d,{type:'role',groupId:id,name:'Buyer'},ctx))
+    const before=repo.apply(populate.ops)
+    const create={ops:populate.ops,before,id:randomUUID(),userId:bob.id,cached:true,label:'New role'}
+    expect((await bob.post(base+'/sync',create)).status).toBe(403)
+    await admin.ok('PUT',base+'/offline',{enabled:true})
+    expect((await pull()).offline).toBe(true)
+    expect((await bob.post(base+'/sync',change('name','Denied'))).status).toBe(403)
+    const sent=await bob.ok('POST',base+'/sync',create)
+    expect(await bob.ok('POST',base+'/sync',create)).toEqual(sent)
+    expect((await admin.post(base+'/tx',create)).status).toBe(409)
+    expect((await bob.post(base+'/sync',{...create,ops:[{t:'del',id:populate.result}]})).status).toBe(409)
+    const modify=(field:string,v:string)=>{
+      const ops:Op[]=[{t:'set',id:populate.result,p:['attrs',field,'en'],v}]
+      const before=repo.apply(ops)
+      repo.apply(before)
+      return {...create,id:randomUUID(),ops,before}
+    }
+    await bob.ok('POST',base+'/sync',modify('name','Purchaser'))
+    await bob.ok('POST',base+'/sync',modify('description','Checks orders'))
+    expect((await bob.post(base+'/sync',modify('name','Clerk'))).status).toBe(409)
+    const remote=await pull()
+    expect(remote.seq).toBe(3)
+    expect(new Repo(remote.entities).as('obj',populate.result)?.attrs).toEqual({name:{en:'Purchaser'},description:{en:'Checks orders'}})
+    expect((await bob.ok('GET',base+'/sync?revision='+remote.revision)).entities).toBeUndefined()
+    await admin.ok('PUT',base+'/offline',{enabled:false})
+    expect((await bob.post(base+'/sync',modify('name','Changed'))).status).toBe(403)
+  })
+
+  it('returns final changes only, with full refreshes on policy changes or a partial view', async () => {
+    const {app,admin}=await start(), db=await newDb(admin), user=await join_(app,admin,'editor')
+    const base='/api/databases/'+db, w=await editor(app,admin,db)
+    const folder=await w.edit(d=>createGroup(d,{parentId:rootOf(d.repo),name:'Finance'},ctx))
+    const initial=await user.ok('GET',base+'/sync')
+    const pull=(r:{seq:number;revision:string})=>user.ok('GET',base+'/sync?revision='+r.revision+'&since='+r.seq)
+    const id=await w.edit(d=>createObject(d,{type:'role',groupId:folder,name:'Interim name'},ctx))
+    await w.edit(d=>setAttribute(d,{id,attr:'name',value:'Final name'},ctx))
+    const result=await pull(initial)
+    expect(result.entities).toBeUndefined()
+    expect(result.delta).toMatchObject({since:initial.seq,changed:[{id,attrs:{name:{en:'Final name'}}}],removed:[]})
+    expect(JSON.stringify(result)).not.toContain('Interim name')
+    expect((await user.ok('GET',base+'/sync?revision='+initial.revision)).entities).toBeDefined()
+    expect((await pull({...initial,seq:initial.seq+1})).entities).toBeDefined()
+    await admin.ok('PUT',base+'/offline',{enabled:true})
+    const policy=await pull(result)
+    expect(policy.entities).toBeDefined()
+    await w.edit(d=>d.del(id))
+    expect((await pull(policy)).delta.removed).toEqual([id])
+    const before=await user.ok('GET',base+'/sync')
+    await admin.ok('PUT',base+'/acl',{entries:[{groupId:rootOf(w.repo),principal:'all',level:'write'},{groupId:folder,principal:'user:'+user.id,level:'none'}]})
+    const restricted=await pull(before)
+    expect(restricted.entities).toBeDefined()
+    expect(restricted.delta).toBeUndefined()
+    await w.edit(d=>createObject(d,{type:'role',groupId:folder,name:'Hidden role'},ctx))
+    const hidden=await pull(restricted)
+    expect(hidden.delta).toBeUndefined()
+    expect(JSON.stringify(hidden)).not.toContain('Hidden role')
+  })
+
+  it('holds edits to deleted, locked and submitted items and refuses stale approval', async()=>{
+    const {app,admin}=await start(), db=await newDb(admin), b=await join_(app,admin,'author')
+    const base='/api/databases/'+db
+    const w=await editor(app,b,db)
+    const [model,object]=await w.edit(d=>{
+      const model=createModel(d,{name:'Order',groupId:rootOf(d.repo),type:'epc'},ctx)
+      const occ=placeObject(d,{modelId:model,x:100,y:100,symbol:'function',name:'Buy'},ctx)
+      return [model,d.repo.need('occ',occ).defId] as const
+    })
+    const rename=(id:string)=>{
+      const ops:Op[]=[{t:'set',id,p:['attrs','name','en'],v:'Offline'}]
+      const before=w.repo.apply(ops); w.repo.apply(before)
+      return {ops,before,id:randomUUID(),userId:b.id,label:'Rename'}
+    }
+    const draft=rename(model), role=rename(object)
+    await admin.ok('POST',base+'/tx',{ops:[{t:'set',id:object,p:['lock'],v:{}}]})
+    expect((await b.post(base+'/sync',role)).status).toBe(409)
+    await admin.ok('POST',base+'/tx',{ops:[{t:'set',id:object,p:['lock']}]})
+    await b.ok('POST',base+'/reviews',{modelId:model})
+    expect((await b.post(base+'/sync',draft)).status).toBe(409)
+    await admin.ok('POST',base+'/tx',{ops:[{t:'set',id:object,p:['attrs','name','en'],v:'Altered after review'}]})
+    const [review]=await admin.ok('GET',base+'/reviews')
+    expect((await admin.post(base+'/reviews/'+review.id,{decision:'publish'})).status).toBe(409)
+    expect((await b.ok('GET',base+'/portal')).models).toEqual([])
+    await admin.ok('POST',base+'/reviews/'+review.id,{decision:'reject'})
+    await admin.ok('POST',base+'/tx',{ops:[{t:'del',id:object}]})
+    expect((await b.post(base+'/sync',role)).status).toBe(409)
   })
 })

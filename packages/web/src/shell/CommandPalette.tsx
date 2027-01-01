@@ -5,7 +5,7 @@ import { modelType, normalize, objectTypes, similarity, type Id } from '@pd/core
 import { arrange, canvas } from '../canvas/ops.ts'
 import { ItemIcon } from '../explorer/Explorer.tsx'
 import { label, openModel } from '../lib/actions.ts'
-import { useWs } from '../lib/hooks.ts'
+import { useTopics, useWs } from '../lib/hooks.ts'
 import { prefs, usePrefs } from '../lib/prefs.ts'
 import { go } from '../lib/route.ts'
 import { ui, useUi } from '../lib/ui.ts'
@@ -16,12 +16,14 @@ function Open() {
   const ws = useWs(), active = useUi(s => s.active), { locale } = usePrefs(), [q, setQ] = useState(''), [at, setAt] = useState(0), list = useRef<HTMLDivElement>(null)
   const close = () => ui.set({ palette: false })
   const model = ws.repo.as('model', active)
+  useTopics(['~status'])
+  const workflow = !ws.desktop?.workflowBlocked
   const commands = useMemo<{ name: string; note?: string; run: () => void }[]>(() => [
     { name: 'New model', note: 'Alt+N', run: () => ui.dialog('new-model', {}) }, { name: 'New object', run: () => ui.dialog('new-object', {}) }, { name: 'Import file', run: () => ui.dialog('import', {}) },
-    ...(model ? [{ name: 'Arrange model', note: 'Ctrl+Shift+L', run: () => { void arrange(ws, model.id) } }, { name: 'Fit to window', note: 'Ctrl+0', run: () => canvas.current?.fit() }, { name: 'Export or print model', run: () => ui.dialog('export', { modelIds: [model.id] }) }, { name: 'Compare model', run: () => ui.dialog('compare', { a: model.id }) }, { name: 'Save a version of this model', run: () => ui.dialog('version', { modelId: model.id }) }, { name: 'Show checks', run: () => ui.set({ panel: 'issues' }) }, ...(['epc', 'bpmn'].includes(modelType(model.type).family) ? [{ name: 'Simulate process', run: () => ui.set({ panel: 'simulation' }) }] : [])] : []),
-    { name: 'Catalogue of objects', run: () => go(`/d/${ws.id}/catalogue`) }, { name: 'Queries', run: () => go(`/d/${ws.id}/analysis/query`) }, { name: 'Reports', run: () => go(`/d/${ws.id}/analysis/reports`) }, { name: 'Find duplicates', run: () => go(`/d/${ws.id}/analysis/duplicates`) }, { name: 'Check the whole database', run: () => go(`/d/${ws.id}/checks`) }, { name: 'Versions', run: () => go(`/d/${ws.id}/versions`) }, { name: 'Access rights', run: () => go(`/d/${ws.id}/settings/rights`) }, { name: 'Open portal', run: () => go(`/p/${ws.id}`) },
+    ...(model ? [{ name: 'Arrange model', note: 'Ctrl+Shift+L', run: () => { void arrange(ws, model.id) } }, { name: 'Fit to window', note: 'Ctrl+0', run: () => canvas.current?.fit() }, { name: 'Export or print model', run: () => ui.dialog('export', { modelIds: [model.id] }) }, { name: 'Compare model', run: () => ui.dialog('compare', { a: model.id }) }, ...(workflow ? [{ name: 'Save a version of this model', run: () => ui.dialog('version', { modelId: model.id }) }] : []), { name: 'Show checks', run: () => ui.set({ panel: 'issues' }) }, ...(['epc', 'bpmn'].includes(modelType(model.type).family) ? [{ name: 'Simulate process', run: () => ui.set({ panel: 'simulation' }) }] : [])] : []),
+    { name: 'Catalogue of objects', run: () => go(`/d/${ws.id}/catalogue`) }, { name: 'Queries', run: () => go(`/d/${ws.id}/analysis/query`) }, { name: 'Reports', run: () => go(`/d/${ws.id}/analysis/reports`) }, { name: 'Find duplicates', run: () => go(`/d/${ws.id}/analysis/duplicates`) }, { name: 'Check the whole database', run: () => go(`/d/${ws.id}/checks`) }, ...(workflow ? [{ name: 'Versions', run: () => go(`/d/${ws.id}/versions`) }, { name: 'Access rights', run: () => go(`/d/${ws.id}/settings/rights`) }, { name: 'Open portal', run: () => go(`/p/${ws.id}`) }] : []),
     { name: 'Keyboard shortcuts', note: '?', run: () => ui.dialog('shortcuts') }, { name: prefs.get().theme === 'dark' ? 'Light appearance' : 'Dark appearance', run: () => prefs.set({ theme: prefs.get().theme === 'dark' ? 'light' : 'dark' }) },
-  ], [ws, active])
+  ], [ws, active, workflow])
   const hits = useMemo<{ title: string; items: Hit[] }[]>(() => {
     const n = normalize(q), words = n.split(' ').filter(Boolean)
     const rank = (name: string) => { const x = normalize(name); return !words.length ? 9 : x === n ? 0 : x.startsWith(n) ? 1 : words.every(w => x.split(/\s|-/).some(y => y.startsWith(w))) ? 2 : words.every(w => x.includes(w)) ? 3 : n.length > 4 && similarity(x, n) > 0.55 ? 4 : -1 }

@@ -41,6 +41,7 @@ export class Accounts {
   private dummy = hashPassword(randomBytes(12).toString('hex'))
   /** Called when rights or accounts change, so that open connections can be updated. */
   onChange: (userId?: string) => void = () => {}
+  onSessionClosed: (key: string) => void = () => {}
   constructor(store: Store) { this.store = store }
 
   private user(r: Row | undefined): User | undefined { return r && { id: r.id as string, login: r.login as string, name: r.name as string, role: r.role as Role, active: !!r.active, createdAt: r.created_at as number, lastSeen: r.last_seen as number | null } }
@@ -122,7 +123,15 @@ export class Accounts {
     this.store.run('UPDATE users SET last_seen = ? WHERE id = ?', now, userId)
     return token
   }
-  close(token: string): void { this.store.run('DELETE FROM sessions WHERE hash = ?', digest(token)) }
+  sessionKey(token: string): string { return digest(token) }
+  sessionActive(key: string, userId: string): boolean {
+    return !!this.store.get('SELECT 1 FROM sessions WHERE hash = ? AND user_id = ? AND expires_at > ?', key, userId, Date.now())
+  }
+  close(token: string): void {
+    const key = this.sessionKey(token)
+    this.store.run('DELETE FROM sessions WHERE hash = ?', key)
+    this.onSessionClosed(key)
+  }
   session(token: string): User | undefined {
     const h = digest(token), now = Date.now()
     const s = this.store.get('SELECT * FROM sessions WHERE hash = ? AND expires_at > ?', h, now)
@@ -138,6 +147,7 @@ export class Accounts {
     if (typeof current !== 'string' || !(await checkPassword(current, r.password as string))) { this.throttle.fail(`p:${user.id}`, 5); throw new Refused(400, 'The current password is wrong') }
     const hash = await hashPassword(checkNewPassword(next))
     this.store.transaction(() => { this.store.run('UPDATE users SET password = ? WHERE id = ?', hash, user.id); this.store.run('DELETE FROM sessions WHERE user_id = ?', user.id) })
+    this.onChange(user.id)
   }
   tokens(userId: string) { return this.store.all('SELECT * FROM tokens WHERE user_id = ? ORDER BY created_at', userId).map(r => ({ id: r.id, name: r.name, readOnly: !!r.read_only, createdAt: r.created_at, lastUsed: r.last_used })) }
   createToken(userId: string, name: unknown, readOnly: boolean): { id: string; token: string } {

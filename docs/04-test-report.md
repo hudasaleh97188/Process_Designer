@@ -1,4 +1,6 @@
-# Test report
+# Original browser test report
+
+This report predates the desktop client. See [current verification](verification.md) for the Windows pilot, synchronization and Designer AI tests.
 
 State of 30 December 2026, Node 22.24, Chromium.
 

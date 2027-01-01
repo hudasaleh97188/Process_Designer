@@ -1,9 +1,10 @@
+import { DesktopSync } from './desktop.ts'
 import { Access, compose, newId, Repo, whyLocked, type AclEntry, type Ctx, type Draft, type Entity, type Id, type Op } from '@pd/core'
 import type { Me } from './api.ts'
 import { prefs } from './prefs.ts'
 import { toast } from '../ui/toast.tsx'
 
-interface Pending { id: string; label: string; ops: Op[]; inverse: Op[] }
+export interface Pending { id: string; label: string; ops: Op[]; inverse: Op[] }
 export interface Peer { id: string; userId: string; name: string; modelId?: string; selection?: string[]; x?: number; y?: number }
 interface Step { id: string; label: string; ops: Op[] }
 export type Connection = 'connecting' | 'online' | 'offline' | 'closed'
@@ -13,6 +14,7 @@ export type Connection = 'connecting' | 'online' | 'offline' | 'closed'
  * when somebody else's change arrives first, ours are taken back, theirs applied, and ours put on top again.
  */
 export class Workspace {
+  desktop?: DesktopSync
   readonly id: string
   readonly me: Me
   readonly repo = new Repo()
@@ -36,6 +38,7 @@ export class Workspace {
 
   constructor(id: string, me: Me) {
     this.id = id; this.me = me
+    if (window.desktop) this.desktop=new DesktopSync(this)
     this.access = new Access(this.repo, [], me)
     this.repo.subscribe(topics => {
       if (topics.has('*')) { this.epoch++; for (const s of [...this.listeners.values()]) for (const l of [...s]) l(); return }
@@ -75,11 +78,15 @@ export class Workspace {
     const id = newId(), done: Op[] = [], inverse: Op[] = []
     this.repo.batch(() => { for (const op of ops) { const i = this.repo.apply([op]); if (i.length) { done.push(op); inverse.unshift(...i) } } })
     if (!done.length) return undefined
-    this.pending.push({ id, label, ops: done, inverse })
+    if (this.desktop) {
+      try { this.desktop.enqueue({id,label,ops:done,inverse}) }
+      catch(e) { this.repo.apply(inverse); throw e }
+    } else this.pending.push({ id, label, ops: done, inverse })
     this.transmit({ t: 'tx', tx: { id, label, ops: done } })
     this.touch('~status')
     return { id, label, ops: inverse }
   }
+  clearUndo() { this.undoStack=[]; this.redoStack=[]; this.touch('~undo') }
   get undoLabel(): string | undefined { return this.undoStack.at(-1)?.label }
   get redoLabel(): string | undefined { return this.redoStack.at(-1)?.label }
   undo(): void { this.reverse(this.undoStack, this.redoStack, 'Undo') }
@@ -95,6 +102,7 @@ export class Workspace {
   // ---- synchronisation -------------------------------------------------------------------------------------------
   connect(): void {
     if (this.stopped) return
+    if (this.desktop) return this.desktop.start()
     clearTimeout(this.timer)
     const s = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/databases/${this.id}/live${this.loaded ? `?since=${this.seq}` : ''}`)
     this.socket = s
@@ -107,7 +115,7 @@ export class Workspace {
       this.timer = setTimeout(() => this.connect(), Math.min(15000, 500 * 2 ** this.retry++))
     }
   }
-  stop(): void { this.stopped = true; clearTimeout(this.timer); this.socket?.close() }
+  stop(): void { this.desktop?.stop(); this.stopped = true; clearTimeout(this.timer); this.socket?.close() }
   private setStatus(c: Connection): void { this.connection = c; this.touch('~status'); this.touch('~peers') }
   private transmit(m: unknown): void { if (this.socket?.readyState === WebSocket.OPEN && this.connection === 'online') this.socket.send(JSON.stringify(m)) }
   presence(p: { modelId?: string; selection?: string[]; x?: number; y?: number }): void { this.transmit({ t: 'presence', ...p }) }

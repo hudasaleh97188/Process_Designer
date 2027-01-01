@@ -35,12 +35,12 @@ export function itemMenu(ws: Workspace, ids: Id[], on: { rename?: (id: Id) => vo
       { label: 'With the same objects', run: () => duplicate(ws, e.id, 'occurrence') }, { label: 'With new objects', run: () => duplicate(ws, e.id, 'definition') }, { label: 'As a variant', run: () => duplicate(ws, e.id, 'variant') }] },
     e.kind === 'model' && { label: 'Compare with…', icon: <GitCompare size={14} />, run: () => ui.dialog('compare', { a: e.id }) },
     e.kind === 'model' && { label: 'Export…', icon: <Download size={14} />, run: () => ui.dialog('export', { modelIds: [e.id] }) },
-    e.kind === 'model' && { label: 'Copy link', icon: <Share2 size={14} />, run: () => { void navigator.clipboard.writeText(location.origin + modelPath(ws, e.id)); toast('Link copied') } },
+    !ws.desktop && e.kind === 'model' && { label: 'Copy link', icon: <Share2 size={14} />, run: () => { void navigator.clipboard.writeText(location.origin + modelPath(ws, e.id)); toast('Link copied') } },
     'line',
     !!on.rename && { label: 'Rename', icon: <Pencil size={14} />, keys: 'F2', disabled: why ?? false, run: () => on.rename!(e.id) },
-    e.kind === 'model' && (lock ? { label: 'Unlock', icon: <Unlock size={14} />, disabled: lock.userId !== ws.me.id && !ws.access.can(e, 'manage') ? `Locked by ${lock.name}` : false, run: () => { ws.run('Unlocked', d => { d.set(e.id, 'lock', undefined); return true }) } }
+    !ws.desktop && e.kind === 'model' && (lock ? { label: 'Unlock', icon: <Unlock size={14} />, disabled: lock.userId !== ws.me.id && !ws.access.can(e, 'manage') ? `Locked by ${lock.name}` : false, run: () => { ws.run('Unlocked', d => { d.set(e.id, 'lock', undefined); return true }) } }
       : { label: 'Lock for others', icon: <Lock size={14} />, disabled: why ?? false, run: () => { ws.run('Locked', d => { d.set(e.id, 'lock', { userId: ws.me.id, name: ws.me.name, at: Date.now() }); return true }) } }),
-    e.kind === 'group' && atLeast(ws.access.root(), 'manage') && { label: 'Access rights…', icon: <KeyRound size={14} />, run: () => go(`/d/${ws.id}/settings/rights?folder=${e.id}`) },
+    !ws.desktop?.workflowBlocked && e.kind === 'group' && atLeast(ws.access.root(), 'manage') && { label: 'Access rights…', icon: <KeyRound size={14} />, run: () => go(`/d/${ws.id}/settings/rights?folder=${e.id}`) },
     !root && { label: 'Delete…', icon: <Trash2 size={14} />, keys: 'Del', danger: true, disabled: why ?? false, run: () => remove(ws, ids) },
   ]
 }

@@ -1,5 +1,6 @@
-import { randomBytes, randomUUID } from 'node:crypto'
-import { existsSync, rmSync } from 'node:fs'
+import { pull, push } from './sync.ts'
+import { randomUUID } from 'node:crypto'
+import { createReadStream, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { IncomingMessage } from 'node:http'
@@ -10,12 +11,13 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import { WebSocketServer, type WebSocket } from 'ws'
 import {
   AccessDenied, atLeast, checkModel, checkRepository, commands, CommandError, DanglingReference, exportAml, exportBpmn, InvalidArguments, InvalidData, LEVELS, nameOf, newId, renderSvg, RepoError, reports, runCommands, runQuery, stepsOf, toDump, toXlsx, validateEntity,
-  type AclEntry, type Entity, type Level, type Op, type Query, type Who,
+  type DraftChange, type AclEntry, type Entity, type Level, type Op, type Query, type Who,
 } from '@pd/core'
 import { sampleEntities } from '@pd/core/sample/index'
 import { Accounts, Refused, type User } from './accounts.ts'
 import { LiveDatabase, type Connection } from './live.ts'
 import { Store } from './store.ts'
+import { stageBackup } from './backup.ts'
 
 export interface Config { file: string; webRoot?: string; trustProxy?: boolean; /** Needed for the first account when the server is reachable from other machines. */ setupCode?: string; log?: boolean }
 declare module 'fastify' { interface FastifyRequest { user?: User; readOnly?: boolean } }
@@ -46,8 +48,9 @@ export async function buildApp(config: Config): Promise<FastifyInstance & { stor
     })
   })
   const open401 = new Set(['/api/state', '/api/setup', '/api/login', '/api/logout'])
-  app.addHook('onRequest', async (req, _reply) => {
+  app.addHook('onRequest', async (req, reply) => {
     if (!req.url.startsWith('/api/')) return
+    reply.header('cache-control', 'no-store')
     const bearer = /^Bearer (pd_[\w-]+)$/.exec(req.headers.authorization ?? '')?.[1]
     if (bearer) {
       const t = accounts.byToken(bearer)
@@ -142,7 +145,7 @@ export async function buildApp(config: Config): Promise<FastifyInstance & { stor
     return store.all('SELECT * FROM databases ORDER BY name COLLATE NOCASE').flatMap(r => {
       const d = database(r.id as string), a = d.access(w)
       if (!d.repo.ofKind('group').some(g => atLeast(a.folder(g.id), 'read'))) return []
-      return [{ id: r.id, name: r.name, description: r.description, updatedAt: r.updated_at, createdAt: r.created_at, level: a.root(), models: d.repo.countKind('model'), objects: d.repo.countKind('obj'), online: d.connections.size }]
+      return [{ id: r.id, offline: !!r.offline, name: r.name, description: r.description, updatedAt: r.updated_at, createdAt: r.created_at, level: a.root(), models: d.repo.countKind('model'), objects: d.repo.countKind('obj'), online: d.connections.size }]
     })
   })
   app.post('/api/databases', async req => {
@@ -172,6 +175,24 @@ export async function buildApp(config: Config): Promise<FastifyInstance & { stor
   })
 
   // ---- changes and history ---------------------------------------------------------------------------------------
+  app.put('/api/databases/:db/offline', async req => {
+    admin(req)
+    const enabled = body(req).enabled
+    if (typeof enabled !== 'boolean') throw new Refused(400, 'Choose whether to allow offline storage')
+    store.run('UPDATE databases SET offline = ? WHERE id = ?', Number(enabled), db(req).id)
+    return { offline: enabled }
+  })
+  const permitsOffline = (id: string) => !!store.get('SELECT offline FROM databases WHERE id = ?', id)?.offline
+  app.get('/api/databases/:db/sync', async req => {
+    const d = db(req)
+    const { revision, since } = req.query as { revision?: string; since?: string }
+    return pull(d, who(req), permitsOffline(d.id), revision, typeof since === 'string' && /^\d+$/.test(since) ? Number(since) : undefined)
+  })
+  app.post('/api/databases/:db/sync', async req => {
+    const d = db(req), b = body(req)
+    if (b.userId !== req.user!.id || (b.cached && !permitsOffline(d.id))) throw new Refused(403, 'Offline access is no longer available')
+    return push(d,who(req), b as unknown as DraftChange)
+  })
   app.post('/api/databases/:db/tx', async req => { const b = body(req); const r = db(req).commit(who(req), { id: text(b.id) || randomUUID(), label: text(b.label) || 'Change', ops: b.ops as Op[] }); return { seq: r.seq } })
   app.get('/api/commands', async () => [...commands.values()].map(({ run, ...c }) => c))
   app.post('/api/databases/:db/commands', async req => {
@@ -195,9 +216,14 @@ export async function buildApp(config: Config): Promise<FastifyInstance & { stor
   app.get('/api/databases/:db/reviews', async req => db(req).reviews(who(req)))
   app.post('/api/databases/:db/reviews', async req => { const b = body(req); db(req).requestReview(who(req), { modelId: text(b.modelId), note: text(b.note), ...(b.reviewerId ? { reviewerId: text(b.reviewerId) } : {}) }); return {} })
   app.post('/api/databases/:db/reviews/:id', async req => { const b = body(req); if (!['approve', 'publish', 'reject'].includes(b.decision as string)) throw new Refused(400, 'Unknown decision'); db(req).decide(who(req), param(req, 'id'), { decision: b.decision as 'approve', answer: text(b.answer) }); return {} })
+  app.post('/api/databases/:db/draft', async req => {
+    const b = body(req)
+    db(req).startDraft(who(req),text(b.modelId),text(b.expected))
+    return {}
+  })
   app.post('/api/databases/:db/publish', async req => { db(req).publish(who(req), text(body(req).modelId)); return {} })
   app.post('/api/databases/:db/withdraw', async req => { db(req).withdraw(who(req), text(body(req).modelId)); return {} })
-  app.get('/api/databases/:db/portal', async req => { const d = db(req); return { name: store.get('SELECT name FROM databases WHERE id = ?', d.id)!.name, ...d.portal(who(req)) } })
+  app.get('/api/databases/:db/portal', async req => { const d = db(req); return { name: store.get('SELECT name FROM databases WHERE id = ?', d.id)!.name, ...d.portal(who(req), (req.query as { model?: string }).model) } })
 
   // ---- reading for scripts ---------------------------------------------------------------------------------------
   app.get('/api/databases/:db/models', async req => { const { repo } = db(req).viewFor(who(req)); return repo.ofKind('model').map(m => ({ id: m.id, type: m.type, name: nameOf(m), status: m.status, folder: repo.groupPath(m.groupId).reverse().map(g => nameOf(g)).join('/') })) })
@@ -229,15 +255,22 @@ export async function buildApp(config: Config): Promise<FastifyInstance & { stor
   /** Consistent copy of everything on this server, taken while it keeps running. */
   app.get('/api/backup', async (req, reply) => {
     admin(req)
-    const file = join(tmpdir(), `pd-backup-${randomBytes(8).toString('hex')}.db`)
-    try { store.db.prepare('VACUUM INTO ?').run(file); const { readFile } = await import('node:fs/promises'); return reply.type('application/vnd.sqlite3').header('content-disposition', `attachment; filename="process-designer-${new Date().toISOString().slice(0, 10)}.db"`).send(await readFile(file)) }
-    finally { rmSync(file, { force: true }) }
+    const {file, cleanup} = await stageBackup(store.db, tmpdir())
+    if (reply.raw.destroyed) { cleanup(); return }
+    const stream = createReadStream(file)
+    reply.raw.once('close', () => stream.destroy())
+    stream.once('close', () => {
+      try { cleanup() } catch (error) { app.log.error(error, 'Temporary backup cleanup failed') }
+    })
+    return reply.type('application/vnd.sqlite3')
+      .header('content-disposition', 'attachment; filename="process-designer-' + new Date().toISOString().slice(0, 10) + '.db"')
+      .send(stream)
   })
   app.all('/api/*', async () => { throw new Refused(404, 'Unknown address') })
 
   // ---- live connection -------------------------------------------------------------------------------------------
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 * 1024, perMessageDeflate: { threshold: 4096, zlibDeflateOptions: { level: 3 } } })
-  const sockets = new Set<{ ws: WebSocket; c: Connection; alive: boolean; user: string; db: LiveDatabase }>()
+  const sockets = new Set<{ ws: WebSocket; c: Connection; alive: boolean; user: string; key: string; db: LiveDatabase }>()
   app.server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     const refuse = (status: string) => { socket.write(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`); socket.destroy() }
     try {
@@ -246,25 +279,27 @@ export async function buildApp(config: Config): Promise<FastifyInstance & { stor
       if (!dbId) return refuse('404 Not Found')
       if (!req.headers.origin || !sameOrigin(req.headers.origin, req.headers.host)) return refuse('403 Forbidden')
       const token = cookie(req.headers.cookie), user = token && accounts.session(token)
-      if (!user) return refuse('401 Unauthorized')
+      if (!token || !user) return refuse('401 Unauthorized')
       const d = database(dbId), w = accounts.who(user), a = d.access(w)
       if (!d.repo.ofKind('group').some(g => atLeast(a.folder(g.id), 'read'))) return refuse('404 Not Found')
-      wss.handleUpgrade(req, socket, head, ws => connect(ws, d, w, url.searchParams.get('since')))
+      wss.handleUpgrade(req, socket, head, ws => connect(ws, d, w, accounts.sessionKey(token), url.searchParams.get('since')))
     } catch { refuse('404 Not Found') }
   })
-  const connect = (ws: WebSocket, d: LiveDatabase, w: Who, since: string | null) => {
-    const c: Connection = { id: randomUUID(), who: w, presence: {}, send: m => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(m)) }, close: reason => ws.close(4000, reason) }
-    const entry = { ws, c, alive: true, user: w.id, db: d }
+  const connect = (ws: WebSocket, d: LiveDatabase, w: Who, key: string, since: string | null) => {
+    const c: Connection = { id: randomUUID(), who: w, presence: {}, send: m => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(m)) }, close: reason => { d.leave(c); ws.close(4000, reason) } }
+    const entry = { ws, c, alive: true, user: w.id, key, db: d }
     sockets.add(entry)
     d.join(c, since && /^\d+$/.test(since) ? Number(since) : undefined)
     ws.on('pong', () => { entry.alive = true })
     ws.on('close', () => { sockets.delete(entry); d.leave(c) })
     ws.on('error', () => ws.terminate())
     ws.on('message', raw => {
+      if (ws.readyState !== ws.OPEN) return
       let m: { t?: string; tx?: { id?: unknown; label?: unknown; ops?: unknown }; [k: string]: unknown }
       try { m = JSON.parse(String(raw)) } catch { return ws.close(1007) }
       entry.alive = true
       if (m.t === 'tx') {
+        if (!accounts.sessionActive(key, w.id)) return c.close('Sign in again to edit this database')
         const id = text(m.tx?.id)
         if (!/^[\w-]{8,80}$/.test(id)) return ws.close(1008)
         try { const r = d.commit(c.who, { id, label: text(m.tx?.label) || 'Change', ops: m.tx?.ops as Op[] }); if (!r.fresh) c.send({ t: 'ack', id }) }
@@ -281,17 +316,28 @@ export async function buildApp(config: Config): Promise<FastifyInstance & { stor
       } else if (m.t === 'ping') c.send({ t: 'pong' })
     })
   }
+  accounts.onSessionClosed = key => {
+    for (const s of sockets) if (s.key === key) s.c.close('You signed out')
+  }
   accounts.onChange = userId => {
     const dbs = new Set<LiveDatabase>()
     for (const s of [...sockets]) {
       if (userId && s.user !== userId) continue
       const u = accounts.byId(s.user)
       if (!u?.active) { s.c.close('Your account was closed'); continue }
+      if (!accounts.sessionActive(s.key, s.user)) { s.c.close('Sign in again'); continue }
       s.c.who = accounts.who(u); dbs.add(s.db)
     }
     for (const d of dbs) d.refresh()
   }
-  const beat = setInterval(() => { for (const s of [...sockets]) { if (!s.alive) { s.ws.terminate(); continue } s.alive = false; s.ws.ping() } }, 30_000)
+  const beat = setInterval(() => {
+    for (const s of sockets) {
+      if (!s.alive) { s.ws.terminate(); continue }
+      if (!accounts.sessionActive(s.key, s.user)) { s.c.close('Sign in again'); continue }
+      s.alive = false
+      s.ws.ping()
+    }
+  }, 30_000)
   beat.unref()
 
   // ---- web application -------------------------------------------------------------------------------------------

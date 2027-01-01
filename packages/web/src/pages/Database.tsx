@@ -1,10 +1,11 @@
+import { SyncConflict } from '../panels/SyncConflict.tsx'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ChartNoAxesCombined, ClipboardCheck, History, LibraryBig, PanelsTopLeft, Settings, Stamp, Store, type LucideIcon } from 'lucide-react'
-import type { DbInfo, Me } from '../lib/api.ts'
+import { workflowGuard,type DbInfo, type Me } from '../lib/api.ts'
 import { openModel } from '../lib/actions.ts'
 import { useServer, useTopics, useWs, WorkspaceContext } from '../lib/hooks.ts'
 import { prefs, usePrefs } from '../lib/prefs.ts'
-import { go, link, usePath } from '../lib/route.ts'
+import { go, guardNavigation, link, usePath } from '../lib/route.ts'
 import { ui, useUi } from '../lib/ui.ts'
 import { Workspace } from '../lib/workspace.ts'
 import { Explorer } from '../explorer/Explorer.tsx'
@@ -27,9 +28,16 @@ export default function Database({ id, rest, me, signOut }: { id: string; rest: 
   useEffect(() => {
     ui.set({ tabs: [], active: undefined, selection: [], focus: undefined, heat: undefined, diff: undefined, spotlight: undefined, panel: undefined, dialog: undefined, placing: undefined, editing: undefined, issues: [] })
     ws.connect()
-    const leave = (e: BeforeUnloadEvent) => { if (ws.pending.length) e.preventDefault() }
+    if (ws.desktop) workflowGuard(()=>!ws.desktop?.local && ws.connection==='online' && !ws.pending.length)
+    if (ws.desktop) guardNavigation(path => {
+      if (ws.desktop?.durable || !ws.pending.length || ws.connection === 'closed') return true
+      const [, area, nextId] = path.split('/')
+      if (area === 'd' && nextId === ws.id) return true
+      return window.confirm('This online-only workspace has unsent edits. Leave and lose these edits? Choose Cancel to wait for synchronization.')
+    })
+    const leave = (e: BeforeUnloadEvent) => { if (ws.pending.length && !ws.desktop?.durable) e.preventDefault() }
     addEventListener('beforeunload', leave)
-    return () => { removeEventListener('beforeunload', leave); ws.stop() }
+    return () => { removeEventListener('beforeunload', leave); workflowGuard(()=>true); guardNavigation(); ws.stop() }
   }, [ws])
   return <WorkspaceContext value={ws}><Shell rest={rest} signOut={signOut} /></WorkspaceContext>
 }
@@ -42,8 +50,8 @@ const AREAS: { id: string; name: string; icon: LucideIcon }[] = [
 function Shell({ rest, signOut }: { rest: string[]; signOut: () => void }) {
   const ws = useWs(), [area = '', arg, arg2] = rest, p = usePrefs(), path = usePath(), focus = useUi(s => s.focus)
   useTopics(['~status'])
-  const db = useServer<DbInfo[]>('/databases').data?.find(d => d.id === ws.id)
-  const reviews = useServer<Review[]>(ws.loaded ? `/databases/${ws.id}/reviews` : undefined, ['~reviews']).data?.filter(r => r.state === 'open').length ?? 0
+  const db = useServer<DbInfo[]>(ws.desktop?.local?undefined:'/databases').data?.find(d => d.id === ws.id)
+  const reviews = useServer<Review[]>(ws.loaded && !ws.desktop?.local ? `/databases/${ws.id}/reviews` : undefined, ['~reviews']).data?.filter(r => r.state === 'open').length ?? 0
   const [narrow, setNarrow] = useState(innerWidth < 1000)
   useEffect(() => { const f = () => setNarrow(innerWidth < 1000); addEventListener('resize', f); return () => removeEventListener('resize', f) }, [])
   useEffect(() => { document.title = db ? `${db.name} – Process Designer` : 'Process Designer' }, [db?.name])
@@ -72,13 +80,14 @@ function Shell({ rest, signOut }: { rest: string[]; signOut: () => void }) {
   const page: ReactNode = designer ? <Designer modelId={area === 'm' ? arg : undefined} /> : area === 'catalogue' ? <Catalogue type={arg} /> : area === 'analysis' ? <Analysis tab={arg ?? 'query'} sub={arg2} /> : area === 'checks' ? <Checks /> : area === 'versions' ? <Versions /> : area === 'reviews' ? <Reviews /> : area === 'settings' ? <SettingsPage tab={arg ?? 'rights'} /> : <Empty title="This page does not exist"><a className="link" {...link(`/d/${ws.id}`)}>Back to the models</a></Empty>
   return (
     <div className="shell">
-      <TopBar name={db?.name ?? ''} signOut={signOut} />
-      {ws.connection === 'offline' && <div className="offline" role="status">No connection to the server. You can go on working; {ws.pending.length ? `${ws.pending.length} ${ws.pending.length === 1 ? 'change waits' : 'changes wait'} to be saved. Keep this window open.` : 'changes are sent when it is back.'}</div>}
+      <TopBar name={db?.name ?? ws.desktop?.name ?? 'Workspace'} signOut={signOut} />
+      {ws.desktop && <SyncConflict ws={ws} /> }
+      {!ws.desktop && ws.connection === 'offline' && <div className="offline" role="status">No connection to the server. You can go on working; {ws.pending.length ? `${ws.pending.length} ${ws.pending.length === 1 ? 'change waits' : 'changes wait'} to be saved. Keep this window open.` : 'changes are sent when it is back.'}</div>}
       <div className="shell-main">
         <nav className="rail" aria-label="Areas">
-          {AREAS.map(a => <RailLink key={a.id} to={a.id === '' ? designerPath(ws) : `/d/${ws.id}/${a.id}`} on={current === a.id} name={a.name} icon={a.icon} count={a.id === 'reviews' ? reviews : 0} />)}
+          {AREAS.filter(a=>(!p.simple || !a.id || a.id==="checks") && (!(ws.desktop && (ws.desktop.local || ws.connection!=="online")) || !["reviews","versions"].includes(a.id))).map(a => <RailLink key={a.id} to={a.id === '' ? designerPath(ws) : `/d/${ws.id}/${a.id}`} on={current === a.id} name={a.name} icon={a.icon} count={a.id === 'reviews' ? reviews : 0} />)}
           <span className="grow" />
-          <RailLink to={`/p/${ws.id}`} on={path.startsWith('/p/')} name="Portal" icon={Store} /><RailLink to={`/d/${ws.id}/settings`} on={area === 'settings'} name="Settings" icon={Settings} />
+          {!p.simple && (!ws.desktop || (!ws.desktop.local && ws.connection==='online')) && <><RailLink to={`/p/${ws.id}`} on={path.startsWith('/p/')} name="Portal" icon={Store} /><RailLink to={`/d/${ws.id}/settings`} on={area === 'settings'} name="Settings" icon={Settings} /></>}
         </nav>
         {explorer && <><div className="side" style={{ width: p.explorer }}><Explorer /></div><Splitter value={p.explorer} onResize={v => prefs.set({ explorer: Math.max(190, Math.min(520, v)) })} /></>}
         <main className="center">{page}</main>

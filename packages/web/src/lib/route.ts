@@ -2,9 +2,21 @@ import { useSyncExternalStore } from 'react'
 
 const listeners = new Set<() => void>()
 const emit = () => { for (const l of [...listeners]) l() }
-addEventListener('popstate', emit)
+let canLeave: ((path: string) => boolean) | undefined
+let previous = location.pathname + location.search
+export function guardNavigation(check?: (path: string) => boolean) {
+  canLeave = check
+  previous = location.pathname + location.search
+}
+addEventListener('popstate', () => {
+  const path = location.pathname + location.search
+  if (canLeave && !canLeave(path)) { history.pushState(null, '', previous); return }
+  previous = path
+  emit()
+})
 export function go(path: string, replace = false): void {
-  if (path === location.pathname + location.search) return
+  if (path === location.pathname + location.search || (canLeave && !canLeave(path))) return
+  previous = path
   history[replace ? 'replaceState' : 'pushState'](null, '', path); emit()
 }
 export const usePath = (): string => useSyncExternalStore(l => { listeners.add(l); return () => listeners.delete(l) }, () => location.pathname)

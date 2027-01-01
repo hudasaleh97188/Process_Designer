@@ -11,25 +11,38 @@
   "workspaces": [
     "packages/core",
     "packages/server",
-    "packages/web"
+    "packages/web",
+    "packages/desktop"
   ],
   "scripts": {
     "dev": "node scripts/dev.mjs",
-    "build": "npm run build -w @pd/web && npm run build -w @pd/server",
+    "build": "npm run build -w @pd/web && npm run build -w @pd/server && node scripts/build-practice.mjs && node scripts/build-assistant.mjs",
     "start": "node --disable-warning=ExperimentalWarning packages/server/dist/server.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test --trace off",
-    "check": "npm run typecheck && npm test && npm run build && npm run test:e2e"
+    "check": "npm run typecheck && npm test && npm run build && npm run test:e2e",
+    "backup": "node scripts/backup.mjs",
+    "bench:sync": "node scripts/scale.mjs",
+    "audit:features": "node scripts/audit.mjs",
+    "desktop": "electron packages/desktop",
+    "desktop:win": "npm run build && node scripts/package.mjs",
+    "desktop:test": "node scripts/desktop-test.mjs && node scripts/practice-test.mjs && node scripts/assistant-test.mjs",
+    "assistant:bench": "node scripts/assistant-bench.mjs"
   },
   "devDependencies": {
+    "@huggingface/tokenizers": "0.3.0",
     "@playwright/test": "^1.63.0",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^6.4.0",
+    "electron": "45.8.3",
+    "electron-builder": "26.18.0",
     "esbuild": "^0.28.2",
+    "onnxruntime-web": "1.23.2",
+    "researchbook-e5-multi": "1.0.0",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
     "vitest": "^5.1.2"

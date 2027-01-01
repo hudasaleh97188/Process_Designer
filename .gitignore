@@ -5,3 +5,15 @@ data/
 test-results/
 playwright-report/
 .DS_Store
+
+# Local configuration, project stores and backup files
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-*
+*.db
+*.db-wal
+*.db-shm
+*.pdb.json
+!docs/examples/Training library.pdb.json

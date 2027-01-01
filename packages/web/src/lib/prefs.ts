@@ -6,7 +6,7 @@ export interface Prefs {
   locale: string
   explorer: number; inspector: number; panel: number
   showExplorer: boolean; showInspector: boolean; showPalette: boolean; showMinimap: boolean; showGrid: boolean
-  paletteNames: boolean
+  paletteNames: boolean; simple?: boolean
 }
 const KEY = 'pd.prefs'
 const defaults: Prefs = { theme: 'system', locale: 'en', explorer: 264, inspector: 328, panel: 240, showExplorer: true, showInspector: true, showPalette: true, showMinimap: true, showGrid: true, paletteNames: true }

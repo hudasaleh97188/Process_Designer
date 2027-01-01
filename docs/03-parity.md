@@ -1,5 +1,7 @@
 # Comparison with ARIS Designer
 
+This overview records the original capability review. See the [scored audit and release changes](ARIS-audit.md) for priorities, evidence and qualifications.
+
 What ARIS Designer/Architect offers according to its public manuals, and what this application does. "Yes" means it is built and usable in the interface; it does not mean identical in every option.
 
 ## Covered
@@ -56,7 +58,7 @@ What ARIS Designer/Architect offers according to its public manuals, and what th
 - **Symbol editor.** Colours, lines and fonts can be changed with templates, shapes cannot.
 - **Single sign-on, LDAP, SCIM.** Accounts are local.
 - **Interface languages.** Names and texts can be in 12 languages; menus are English.
-- **Favourites, scheduled reports, e-mail notifications.**
+- **Scheduled reports and e-mail notifications.** Personal favorites were added in the desktop release.
 - **Function privileges.** There are three roles and five levels of rights per folder.
 - **Process mining, risk management workflows** and other ARIS products beyond the designer.
 

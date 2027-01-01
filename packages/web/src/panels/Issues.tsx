@@ -13,6 +13,8 @@ export const SeverityIcon = ({ s, size = 15 }: { s: Issue['severity']; size?: nu
 export function IssueList({ issues, modelId, showModel }: { issues: Issue[]; modelId?: Id; showModel?: boolean }) {
   const ws = useWs(), [open, setOpen] = useState(-1), [limit, setLimit] = useState(200)
   if (!issues.length) return <Empty title="No problems found" icon={<CircleCheck size={24} strokeWidth={1.5} />}>{modelId ? 'The model follows all active rules.' : undefined}</Empty>
+  const rank = { error:0, warning:1, info:2 }
+  const ordered = [...issues].sort((a,b)=>rank[a.severity]-rank[b.severity])
   const show = (i: Issue) => {
     const at = i.modelId ?? modelId
     if (at && ws.repo.has(at)) { if (at !== ui.get().active) openModel(ws, at, i.ids); else { ui.select(i.ids); ui.reveal(i.ids) } } else if (i.ids[0]) ui.set({ focus: i.ids[0], selection: [] })
@@ -24,13 +26,13 @@ export function IssueList({ issues, modelId, showModel }: { issues: Issue[]; mod
   return (
     <div className="issue-wrap">
       <ul className="issues">
-        {issues.slice(0, limit).map((i, k) => {
+        {ordered.slice(0, limit).map((i, k) => {
           const locked = ws.lockedBecause(i.modelId ?? i.ids[0]), why = rules.get(i.rule)?.why
           return (
             <li key={`${i.rule}-${i.ids.join()}-${k}`} className={open === k ? 'on' : ''}>
               <button type="button" className="issue" onClick={() => { setOpen(k); show(i) }}><SeverityIcon s={i.severity} /><span>{i.message}</span>{showModel && i.modelId && <small>{label(ws.repo.get(i.modelId))}</small>}</button>
               {i.fixes?.map((f, n) => <Button key={n} small disabled={!!locked} onClick={() => fix(i, n)}><Wrench size={12} />{f.label}</Button>)}
-              {open === k && <p className="issue-why"><strong>{ruleName(ws.repo, i.rule)}.</strong> {why}</p>}
+              {open === k && <p className="issue-why"><strong>{ruleName(ws.repo, i.rule)}.</strong> {why} {i.fixes?.length ? 'Use a suggested repair or edit the highlighted items. You can undo repairs.' : 'Edit the highlighted items, then check again.'}</p>}
             </li>)
         })}
       </ul>

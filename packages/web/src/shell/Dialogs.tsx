@@ -1,5 +1,6 @@
+import { Guide } from './Guide.tsx'
 import { lower } from '@pd/core'
-import { useMemo, useRef, useState, type ComponentType } from 'react'
+import { lazy, Suspense, useMemo, useRef, useState, type ComponentType } from 'react'
 import { FileUp } from 'lucide-react'
 import {
   allowedSymbols, assignableModelTypes, assignModel, compareModels, compareNames, consolidate, createAssignedModel, createModel, createObject, epcToBpmn, generateModel, generationScope, matrixOptions, modelType, modelTypes, nameOf, normalize, objectTypes, relationsBetween, Repo, saveFragment, type Entity, type GroupEntity, type Id, type ModelDiff, type View,
@@ -18,8 +19,12 @@ import { toast } from '../ui/toast.tsx'
 import { Button, Checkbox, Dialog, Empty, Field, Segmented } from '../ui/ui.tsx'
 import { Picker, useObjectChoices } from '../ui/Picker.tsx'
 
+const Assistant=lazy(()=>import('../assistant/Assistant.tsx'))
+
 export function Dialogs() {
   const d = useUi(s => s.dialog)
+  const ws=useWs()
+  if(d?.kind==='assistant' && ws.desktop?.local)return <Suspense fallback={null}><Assistant/></Suspense>
   const Body = d && DIALOGS[d.kind]
   return Body ? <Body key={JSON.stringify(d)} {...d} /> : null
 }
@@ -53,6 +58,10 @@ function NewModel({ groupId, type: preset, ownerId, name: proposal }: { groupId?
         <div className="stack">
           <Field label="Name"><input data-autofocus required dir="auto" value={name} onChange={e => setName(e.target.value)} /></Field>
           <Field label="Folder"><FolderSelect value={folder} onChange={setFolder} /></Field>
+          <Field label="Choose by purpose"><select value={type} onChange={e=>setType(e.target.value)}>
+            {!['epc','bpmn','orgChart','vacd','matrix','riskControl'].includes(type) && <option value={type}>{modelType(type).name}</option>}
+            {Object.entries({epc:'Describe a process',bpmn:'Map a BPMN workflow',orgChart:'Show reporting lines',vacd:'Map a process landscape',matrix:'Compare relationships',riskControl:'Document risks and controls'}).filter(([id])=>!filter.modelTypes||filter.modelTypes.includes(id)).map(([id,title])=><option key={id} value={id}>{title}</option>)}
+          </select></Field>
           <div className="type-preview"><strong>{modelType(type).name}</strong><p className="muted">{modelType(type).description}</p>{type === 'matrix' ? <><Field label="Rows"><select value={row} onChange={e => setRow(e.target.value)}>{[...objectTypes.values()].filter(t => t.id !== 'rule').map(t => <option key={t.id} value={t.id}>{t.plural}</option>)}</select></Field><Field label="Columns"><select value={col} onChange={e => setCol(e.target.value)}>{[...objectTypes.values()].filter(t => t.id !== 'rule' && relationsBetween(row, t.id).length + relationsBetween(t.id, row).length > 0).map(t => <option key={t.id} value={t.id}>{t.plural}</option>)}</select></Field></> : <div className="symbols">{allowedSymbols(type).filter(s => !s.container).slice(0, 8).map(s => <span key={s.id} data-tip={s.name}><SymbolThumb symbol={s.id} w={48} h={28} /></span>)}</div>}</div>
         </div>
         <div className="type-list" role="radiogroup" aria-label="Type of model">
@@ -122,7 +131,7 @@ function Import({ groupId }: { groupId?: Id }) {
         <Field label="Folder"><FolderSelect value={folder} onChange={setFolder} /></Field>
         {p?.kind === 'table' && <Field label="Type of rows without a “Type” column"><select value={type} onChange={e => setType(e.target.value)}>{[...objectTypes.values()].filter(t => t.id !== 'rule').map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select></Field>}
         {clash > 0 && <Field label={`${plural(clash, 'item')} from this file ${clash === 1 ? 'is' : 'are'} already in the database`}><select value={mode === 'copy' ? 'copy' : keep ? 'keep' : 'update'} onChange={e => { setMode(e.target.value === 'copy' ? 'copy' : 'merge'); setKeep(e.target.value === 'keep') }}><option value="update">Update them from the file</option><option value="keep">Update models, leave objects as they are</option><option value="copy">Add everything again as a copy</option></select></Field>}
-        {p?.kind === 'content' && p.warnings.length > 0 && <details className="notice"><summary>{plural(p.warnings.length, 'note')} about this file</summary><ul>{p.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul></details>}
+        {p?.kind === 'content' && p.warnings.length > 0 && <details open className="notice"><summary>Review possible data loss · {plural(p.warnings.length, 'note')} about this file</summary><ul>{p.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul></details>}
       </div>
     </Dialog>
   )
@@ -219,7 +228,7 @@ function Shortcuts() {
   const groups: [string, [string, string][]][] = [
     ['Building', [['Tab', 'Add the next step to the selected one'], ['Type a name', 'Rename the selected symbol'], ['F2 or Enter', 'Edit the name'], ['Drag from a +', 'Connect, or add and connect'], ['Del', 'Remove from the model']]],
     ['Moving', [['Arrows', 'Move by 10'], ['Shift+Arrows', 'Move by 1'], ['Shift+drag', 'Move straight'], ['Alt+drag', 'Copy while moving'], ['Ctrl+drag', 'Move without snapping'], ['Ctrl+Shift+L', 'Arrange']]],
-    ['Editing', [['Ctrl+Z', 'Undo'], ['Ctrl+Shift+Z', 'Redo'], ['Ctrl+C / X / V', 'Copy, cut, paste the same objects'], ['Ctrl+Shift+V', 'Paste as new objects'], ['Ctrl+D', 'Duplicate'], ['Ctrl+A', 'Select all'], ['Ctrl+Alt+C / V', 'Copy and paste the format']]],
+    ['Editing', [['Ctrl+Z', 'Undo'], ['Ctrl+Shift+Z', 'Redo'], ['Ctrl+C / X / V', 'Copy, cut, paste linked objects. Renaming updates every use'], ['Ctrl+Shift+V', 'Paste independent copies with their own names'], ['Ctrl+D', 'Duplicate'], ['Ctrl+A', 'Select all'], ['Ctrl+Alt+C / V', 'Copy and paste the format']]],
     ['Finding and viewing', [['Ctrl+K', 'Search or run a command'], ['Ctrl+wheel', 'Zoom'], ['Space+drag', 'Move the view'], ['Ctrl+0', 'Fit to window'], ['Alt+1 / Alt+2', 'Explorer and properties'], ['Alt+N', 'New model'], ['Ctrl+P', 'Print the open model']]],
   ]
   return <Dialog title="Keyboard shortcuts" width={720} onClose={ui.close}><div className="shortcuts">{groups.map(([t, l]) => <section key={t}><h3>{t}</h3><dl>{l.map(([k, v]) => <div key={k}><dt><kbd>{k}</kbd></dt><dd>{v}</dd></div>)}</dl></section>)}</div></Dialog>
@@ -227,6 +236,6 @@ function Shortcuts() {
 
 // Each dialog documents its own properties; they are passed by name from `ui.dialog`.
 const DIALOGS: Record<string, ComponentType<any>> = {
-  'new-model': NewModel, 'new-object': NewObject, delete: Delete, usage: Usage, assign: Assign, import: Import, export: Export, compare: Compare, diff: Differences, consolidate: Consolidate,
+  guide: Guide, 'new-model': NewModel, 'new-object': NewObject, delete: Delete, usage: Usage, assign: Assign, import: Import, export: Export, compare: Compare, diff: Differences, consolidate: Consolidate,
   generate: Generate, fragment: Fragment, convert: Convert, version: SaveVersion, review: AskReview, publish: Publish, shortcuts: Shortcuts,
 }

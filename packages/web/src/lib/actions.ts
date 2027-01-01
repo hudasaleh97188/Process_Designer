@@ -1,3 +1,4 @@
+import { remember } from './library.ts'
 import { lower } from '@pd/core'
 import {
   assignModel, createGroup, createModel, createObject, createObjectVariant, deleteItems, duplicateModel, modelType, symbolOf, nameOf, objectTypes, setAttribute, textOf, type CopyMode, type Entity, type Id, type ModelStatus,
@@ -22,6 +23,7 @@ export const modelPath = (ws: Workspace, id: Id) => `/d/${ws.id}/m/${id}`
 export function openModel(ws: Workspace, id: Id, select: Id[] = []): void {
   const s = ui.get()
   ui.set({ tabs: s.tabs.includes(id) ? s.tabs : [...s.tabs, id], active: id, selection: select, focus: undefined, placing: undefined, editing: undefined, spotlight: undefined, ...(s.diff && s.diff.modelId !== id ? { diff: undefined } : {}) })
+  remember(ws,id,'recent')
   go(modelPath(ws, id))
   if (select.length) ui.reveal(select)
 }
@@ -67,6 +69,16 @@ export function reallyRemove(ws: Workspace, ids: Id[], withObjects: boolean): vo
   toast(`Deleted ${what}`, 'info', { label: 'Undo', run: () => ws.undo() })
 }
 export function setStatus(ws: Workspace, id: Id, status: ModelStatus): void { ws.run(`Changed status to ${status}`, d => { d.patch(id, { status }); return true }) }
+export async function startDraft(ws: Workspace, modelId: Id) {
+  const expected = ws.repo.as('model', modelId)?.status
+  if (!expected || expected === 'draft') return
+  await server(ws,'POST','/draft',{modelId,expected},'New draft started. Published content stays unchanged.')
+}
 export async function server(ws: Workspace, method: 'POST' | 'DELETE' | 'PUT' | 'PATCH', path: string, body: unknown, done?: string): Promise<boolean> {
-  try { await api(method, `/databases/${ws.id}${path}`, body); if (done) toast(done, 'success'); return true } catch (e) { toast((e as Error).message, 'error'); return false }
+  try {
+    await api(method, `/databases/${ws.id}${path}`, body)
+    if (done) toast(done, 'success')
+    void ws.desktop?.sync()
+    return true
+  } catch (e) { toast((e as Error).message, 'error'); return false }
 }

@@ -20,7 +20,12 @@ CREATE TABLE published (db_id TEXT NOT NULL REFERENCES databases(id) ON DELETE C
 CREATE TABLE reviews (id TEXT PRIMARY KEY, db_id TEXT NOT NULL REFERENCES databases(id) ON DELETE CASCADE, model_id TEXT NOT NULL, version_id TEXT REFERENCES versions(id) ON DELETE SET NULL, requested_by TEXT NOT NULL, requested_name TEXT NOT NULL, requested_at INTEGER NOT NULL, note TEXT NOT NULL, reviewer_id TEXT, state TEXT NOT NULL, decided_name TEXT, decided_at INTEGER, answer TEXT);
 CREATE INDEX reviews_db ON reviews (db_id, state);
 CREATE TABLE acl (db_id TEXT NOT NULL REFERENCES databases(id) ON DELETE CASCADE, group_id TEXT NOT NULL, principal TEXT NOT NULL, level TEXT NOT NULL, PRIMARY KEY (db_id, group_id, principal)) WITHOUT ROWID;
+`, `ALTER TABLE databases ADD COLUMN offline INTEGER NOT NULL DEFAULT 0`, `
+ALTER TABLE versions ADD COLUMN links BLOB;
+ALTER TABLE tx ADD COLUMN request_hash TEXT;
+CREATE INDEX reviews_version ON reviews(version_id);
 `]
+export const schemaVersion = SCHEMA.length
 
 export type Row = Record<string, string | number | null | Uint8Array>
 
@@ -28,12 +33,12 @@ export type Row = Record<string, string | number | null | Uint8Array>
 export class Store {
   readonly db: DatabaseSync
   private statements = new Map<string, StatementSync>()
-  private depth = 0
+  private effects?: { commit: (() => void)[]; rollback: (() => void)[] }
 
   constructor(file: string) {
     if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true })
     this.db = new DatabaseSync(file)
-    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;')
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;')
     const at = this.get('PRAGMA user_version')!.user_version as number
     if (at > SCHEMA.length) throw new Error('This data was written by a newer version of Process Designer')
     for (let i = at; i < SCHEMA.length; i++) this.transaction(() => { this.db.exec(SCHEMA[i]!); this.db.exec(`PRAGMA user_version = ${i + 1}`) })
@@ -46,13 +51,29 @@ export class Store {
   run(sql: string, ...args: SQLInputValue[]): number { return Number(this.prepare(sql).run(...args).changes) }
   get(sql: string, ...args: SQLInputValue[]): Row | undefined { return this.prepare(sql).get(...args) as Row | undefined }
   all(sql: string, ...args: SQLInputValue[]): Row[] { return this.prepare(sql).all(...args) as Row[] }
+  /** Nested writes share the outer SQLite transaction. Keep live state and notifications in step with it. */
+  afterCommit(effect: () => void): void {
+    if (this.effects) this.effects.commit.push(effect)
+    else effect()
+  }
+  onRollback(effect: () => void): void { this.effects?.rollback.push(effect) }
   transaction<T>(fn: () => T): T {
-    if (this.depth) return fn()
-    this.depth++
+    if (this.effects) return fn()
+    // If BEGIN fails (for example, another writer is busy), no transaction was opened.
     this.db.exec('BEGIN IMMEDIATE')
-    try { const r = fn(); this.db.exec('COMMIT'); return r }
-    catch (e) { this.db.exec('ROLLBACK'); throw e }
-    finally { this.depth-- }
+    const effects: NonNullable<Store['effects']> = { commit: [], rollback: [] }
+    this.effects = effects
+    let result: T
+    try {
+      result = fn()
+      this.db.exec('COMMIT')
+    } catch (error) {
+      try { if (this.db.isTransaction !== false) this.db.exec('ROLLBACK') }
+      finally { for (const undo of effects.rollback.reverse()) undo() }
+      throw error
+    } finally { this.effects = undefined }
+    for (const notify of effects.commit) notify()
+    return result
   }
   close(): void { this.db.close() }
 }

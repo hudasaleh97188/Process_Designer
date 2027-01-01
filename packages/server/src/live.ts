@@ -1,7 +1,7 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   Access, attrChanges, atLeast, authorize, completeTransaction, compose, mergeEntities, modelType, nameOf, project, Repo, subsetOf, validateEntity, validateOps, viewChanges,
-  type AclEntry, type AttrChange, type Attrs, type Entity, type Id, type Level, type ModelStatus, type ObjEntity, type Op, type Who,
+  type AclEntry, type AssignEntity, type AttrChange, type Attrs, type Entity, type Id, type Level, type ModelStatus, type ObjEntity, type Op, type Who,
 } from '@pd/core'
 import { Refused } from './accounts.ts'
 import { pack, unpack, type Row, type Store } from './store.ts'
@@ -17,17 +17,24 @@ export interface VersionInfo { id: string; number: number; modelId: string | nul
 export interface HistoryEntry { seq: number; at: number; user: string; label: string; changes: AttrChange[]; counts: { added: number; removed: number; changed: number } }
 export interface Review { id: string; modelId: string; versionId: string | null; requestedBy: string; requestedName: string; requestedAt: number; note: string; reviewerId: string | null; state: string; decidedName: string | null; decidedAt: number | null; answer: string | null }
 
+const requestHash = (ops: Op[]) => createHash('sha256').update(JSON.stringify(ops)).digest('hex')
 const version = (r: Row): VersionInfo => ({ id: r.id as string, number: r.number as number, modelId: r.model_id as string | null, name: r.name as string, note: r.note as string, seq: r.seq as number, at: r.at as number, user: r.user_name as string })
 const review = (r: Row): Review => ({ id: r.id as string, modelId: r.model_id as string, versionId: r.version_id as string | null, requestedBy: r.requested_by as string, requestedName: r.requested_name as string, requestedAt: r.requested_at as number, note: r.note as string, reviewerId: r.reviewer_id as string | null, state: r.state as string, decidedName: r.decided_name as string | null, decidedAt: r.decided_at as number | null, answer: r.answer as string | null })
 
 /** One open database: the authoritative repository, its log and everybody connected to it. */
 export class LiveDatabase {
   readonly id: string
+  // A restored database can have the same sequence number but different contents.
+  readonly incarnation = randomUUID()
   readonly repo: Repo
   seq: number
   private store: Store
   private acl: AclEntry[]
   readonly connections = new Set<Connection>()
+  // Keep only identifiers, never historical entity values. A miss simply needs a snapshot.
+  private readonly recent = new Map<number, Set<Id>>()
+  private static readonly window = 128
+  private static readonly maxIds = 512
 
   constructor(store: Store, id: string) {
     const row = store.get('SELECT * FROM databases WHERE id = ?', id)
@@ -69,11 +76,23 @@ export class LiveDatabase {
   snapshot(who: Who): { seq: number; entities: Entity[] } { return { seq: this.seq, entities: [...this.viewFor(who).repo.all()] } }
 
   // ---- changes ---------------------------------------------------------------------------------------------------
+  /** Only an exact replay by the same author may acknowledge an earlier write. */
+  replay(who: Who, tx: { id: string; ops: Op[] }) {
+    const row = this.store.get('SELECT seq, user_id, request_hash, ops FROM tx WHERE db_id = ? AND id = ?', this.id, tx.id)
+    if (!row) return
+    if (row.user_id !== who.id) throw new Refused(409, 'This change ID belongs to another author')
+    const ops = unpack<Op[]>(row.ops as Uint8Array)
+    // Older logs only retain the normalized operations. Fail closed if equality cannot be shown.
+    if ((row.request_hash ?? requestHash(ops)) !== requestHash(tx.ops))
+      throw new Refused(409, 'This change ID was already used for a different edit')
+    return { seq: row.seq as number, ops, fresh: false }
+  }
+
   /** Checks, completes, stores and distributes one transaction. */
   commit(who: Who, tx: { id: string; label: string; ops: Op[] }, trusted = false): { seq: number; ops: Op[]; /** False when nothing was announced: repeated or without effect. */ fresh: boolean } {
-    const known = this.store.get('SELECT seq, ops FROM tx WHERE db_id = ? AND id = ?', this.id, tx.id)
-    if (known) return { seq: known.seq as number, ops: unpack<Op[]>(known.ops as Uint8Array), fresh: false }
     if (!trusted) validateOps(tx.ops)
+    const known = this.replay(who, tx)
+    if (known) return known
     const access = this.access(who)
     const ops = completeTransaction(this.repo, tx.ops.map(o => this.stamp(o, who, access)))
     if (!trusted) authorize(this.repo, access, ops)
@@ -100,13 +119,40 @@ export class LiveDatabase {
       for (const [, e] of now) direct(e)
       for (const o of inverse) if (o.t === 'add') direct(o.e)
       this.store.transaction(() => {
-        this.store.run('INSERT INTO tx (db_id, seq, id, at, user_id, user_name, label, ops, inverse) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', this.id, seq, tx.id, at, who.id, who.name, tx.label.slice(0, 200), pack(ops), pack(inverse))
+        this.store.run('INSERT INTO tx (db_id, seq, id, at, user_id, user_name, label, ops, inverse, request_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', this.id, seq, tx.id, at, who.id, who.name, tx.label.slice(0, 200), pack(ops), pack(inverse), requestHash(tx.ops))
         for (const i of items) this.store.run('INSERT OR IGNORE INTO tx_items (db_id, item, seq) VALUES (?, ?, ?)', this.id, i, seq)
         for (const [id, e] of now) if (e) this.store.run('INSERT INTO entities (db_id, id, kind, data) VALUES (?, ?, ?, ?) ON CONFLICT (db_id, id) DO UPDATE SET kind = excluded.kind, data = excluded.data', this.id, id, e.kind, JSON.stringify(e)); else this.store.run('DELETE FROM entities WHERE db_id = ? AND id = ?', this.id, id)
         this.store.run('UPDATE databases SET seq = ?, updated_at = ? WHERE id = ?', seq, at, this.id)
       })
     } catch (e) { this.repo.apply(inverse); throw e }
     this.seq = seq
+    this.store.onRollback(() => { this.repo.apply(inverse); this.seq = seq - 1 })
+    this.store.afterCommit(() => this.broadcast(who, tx, seq, at, ops))
+    return { seq, ops, fresh: true }
+  }
+
+  changesSince(since: number): { changed: Entity[]; removed: Id[] } | undefined {
+    if (!Number.isSafeInteger(since) || since < 0 || since >= this.seq || this.seq - since > LiveDatabase.window) return
+    const ids = new Set<Id>()
+    for (let seq = since + 1; seq <= this.seq; seq++) {
+      const touched = this.recent.get(seq)
+      if (!touched) return
+      for (const id of touched) ids.add(id)
+      if (ids.size > LiveDatabase.maxIds) return
+    }
+    const changed: Entity[] = [], removed: Id[] = []
+    for (const id of ids) {
+      const current = this.repo.get(id)
+      if (current) changed.push(current)
+      else removed.push(id)
+    }
+    return { changed, removed }
+  }
+
+  private broadcast(who: Who, tx: { id: string; label: string }, seq: number, at: number, ops: Op[]): void {
+    this.recent.delete(seq - LiveDatabase.window)
+    const touched = new Set(ops.map(op => op.t === 'add' ? op.e.id : op.id))
+    if (touched.size <= LiveDatabase.maxIds) this.recent.set(seq, touched)
     const base = { t: 'tx', id: tx.id, seq, user: who.name, userId: who.id, label: tx.label, at }
     const folders = ops.some(o => (o.t === 'add' ? o.e.kind === 'group' : o.t === 'set' && o.p[0] === 'parentId' && this.repo.get(o.id)?.kind === 'group'))
     for (const c of this.connections) {
@@ -120,7 +166,6 @@ export class LiveDatabase {
       c.view.entities = next
       c.send(diff.length ? { ...base, ops: diff } : { t: 'tx', id: tx.id, seq, ops: [] })
     }
-    return { seq, ops, fresh: true }
   }
   /** Values the server decides, whatever the client sent. */
   private stamp(o: Op, who: Who, access: Access): Op {
@@ -182,13 +227,18 @@ export class LiveDatabase {
     const rows = modelId ? this.store.all('SELECT id, number, model_id, name, note, seq, at, user_name FROM versions WHERE db_id = ? AND (model_id = ? OR model_id IS NULL) ORDER BY number DESC', this.id, modelId) : this.store.all('SELECT id, number, model_id, name, note, seq, at, user_name FROM versions WHERE db_id = ? ORDER BY number DESC', this.id)
     return rows.map(version).filter(v => !v.modelId || !this.repo.has(v.modelId) || a.can(this.repo.get(v.modelId), 'read'))
   }
+  /** Store links separately so a model version never has to import another model's draft. */
+  private detailLinks(entities: Entity[]): AssignEntity[] {
+    return entities.flatMap(e => e.kind === 'obj' || e.kind === 'cxn' ? this.repo.assignmentsOf(e.id) : [])
+      .sort((a, b) => a.id.localeCompare(b.id))
+  }
   createVersion(who: Who, a: { name: string; note?: string; modelId?: string }): VersionInfo {
     const access = this.access(who), m = a.modelId ? this.repo.as('model', a.modelId) : undefined
     if (a.modelId && !m) throw new Refused(404, 'This model does not exist')
     if (m ? !access.can(m, 'write') : !atLeast(access.root(), 'write')) throw new Refused(403, m ? 'You may not create versions of this model' : 'You may not create versions of this database')
     const entities = m ? subsetOf(this.repo, [m.id]) : [...this.repo.all()]
     const id = randomUUID(), number = Number(this.store.get('SELECT max(number) AS n FROM versions WHERE db_id = ?', this.id)!.n ?? 0) + 1
-    this.store.run('INSERT INTO versions (id, db_id, number, model_id, name, note, seq, at, user_id, user_name, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', id, this.id, number, m?.id ?? null, (a.name || `Version ${number}`).slice(0, 200), (a.note ?? '').slice(0, 5000), this.seq, Date.now(), who.id, who.name, pack(entities))
+    this.store.run('INSERT INTO versions (id, db_id, number, model_id, name, note, seq, at, user_id, user_name, data, links) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', id, this.id, number, m?.id ?? null, (a.name || `Version ${number}`).slice(0, 200), (a.note ?? '').slice(0, 5000), this.seq, Date.now(), who.id, who.name, pack(entities), m ? pack(this.detailLinks(entities)) : null)
     this.announce('versions')
     return version(this.store.get('SELECT * FROM versions WHERE id = ?', id)!)
   }
@@ -206,6 +256,8 @@ export class LiveDatabase {
     const a = this.access(who), m = r.model_id ? this.repo.get(r.model_id as string) : undefined
     if (m ? !a.can(m, 'manage') : !atLeast(a.root(), 'manage')) throw new Refused(403, 'Only people who manage this folder can delete versions')
     if (this.store.get('SELECT 1 FROM published WHERE version_id = ?', id)) throw new Refused(409, 'This version is published. Withdraw the model from the portal first')
+    if (this.store.get("SELECT 1 FROM reviews WHERE version_id = ? AND state IN ('open','approved')", id))
+      throw new Refused(409, 'Keep the version referenced by an open or approved review')
     this.store.run('DELETE FROM versions WHERE id = ?', id)
     this.announce('versions')
   }
@@ -225,16 +277,22 @@ export class LiveDatabase {
   }
 
   // ---- review and publication ------------------------------------------------------------------------------------
-  private announce(what: string): void { for (const c of this.connections) c.send({ t: 'changed', what }) }
+  private announce(what: string): void {
+    this.store.afterCommit(() => { for (const c of this.connections) c.send({ t: 'changed', what }) })
+  }
   private setStatus(who: Who, modelId: string, status: ModelStatus, label: string): void { this.commit(who, { id: randomUUID(), label, ops: [{ t: 'set', id: modelId, p: ['status'], v: status }] }) }
   private settings(): { fourEyes?: boolean } { return (this.repo.configs('settings')[0]?.data ?? {}) as { fourEyes?: boolean } }
   reviews(who: Who): Review[] {
     const a = this.access(who)
     return this.store.all("SELECT * FROM reviews WHERE db_id = ? ORDER BY state = 'open' DESC, requested_at DESC LIMIT 200", this.id).map(review).filter(r => a.can(this.repo.get(r.modelId), 'read'))
   }
+  private openReview(modelId: string): boolean {
+    return !!this.store.get("SELECT 1 FROM reviews WHERE db_id = ? AND model_id = ? AND state = 'open'", this.id, modelId)
+  }
   requestReview(who: Who, a: { modelId: string; note?: string; reviewerId?: string }): void {
     const m = this.repo.as('model', a.modelId)
     if (!m || !this.access(who).can(m, 'write')) throw new Refused(403, 'You may not submit this model')
+    if (this.openReview(m.id)) throw new Refused(409, 'Finish the open review before requesting another')
     if (m.status !== 'draft') throw new Refused(409, `This model is already ${m.status === 'review' ? 'being reviewed' : m.status}`)
     this.store.transaction(() => {
       const v = this.createVersion(who, { modelId: m.id, name: `${nameOf(m)} – for review`, note: a.note ?? '' })
@@ -243,6 +301,19 @@ export class LiveDatabase {
     })
     this.announce('reviews')
   }
+  private requireReviewedContent(modelId: string, versionId: unknown): void {
+    const row = typeof versionId === 'string' && this.store.get('SELECT data, links FROM versions WHERE db_id=? AND id=? AND model_id=?',this.id,versionId,modelId)
+    // Ignore workflow metadata on the entities themselves. Attributes named "status"
+    // or "lock" are business content and must still match the submitted version.
+    const content = (list: Entity[]) => JSON.stringify(list.filter(e => e.kind !== 'group')
+      .sort((a,b) => a.id.localeCompare(b.id))
+      .map(e => ({...e, lock: undefined, ...(e.kind === 'model' ? {status: undefined} : {})})))
+    const current = subsetOf(this.repo, [modelId])
+    const links = row && row.links ? unpack<AssignEntity[]>(row.links as Uint8Array) : []
+    if (!row || content(unpack<Entity[]>(row.data as Uint8Array)) !== content(current)
+      || content(links) !== content(this.detailLinks(current)))
+      throw new Refused(409,'Content has changed since submission. Send it back and request a new review.')
+  }
   decide(who: Who, reviewId: string, a: { decision: 'approve' | 'publish' | 'reject'; answer?: string }): void {
     const r = this.store.get("SELECT * FROM reviews WHERE id = ? AND db_id = ? AND state = 'open'", reviewId, this.id)
     if (!r) throw new Refused(404, 'This review is no longer open')
@@ -250,22 +321,35 @@ export class LiveDatabase {
     if (!m) throw new Refused(404, 'The model was deleted')
     const own = r.requested_by === who.id
     if (a.decision === 'reject' ? !access.can(m, 'manage') && !own : !access.can(m, 'manage')) throw new Refused(403, 'Only people who manage this folder can decide on reviews')
+    if (a.decision !== 'reject') this.requireReviewedContent(m.id,r.version_id)
     if (own && a.decision !== 'reject' && this.settings().fourEyes) throw new Refused(403, 'This database requires a second person to approve')
     this.store.transaction(() => {
       this.store.run('UPDATE reviews SET state = ?, decided_name = ?, decided_at = ?, answer = ? WHERE id = ?', a.decision === 'reject' ? 'rejected' : 'approved', who.name, Date.now(), (a.answer ?? '').slice(0, 5000), reviewId)
       if (a.decision === 'publish') this.putOnline(who, m.id)
-      // Last, because it is announced to everybody at once and must not be taken back.
       this.setStatus(who, m.id, a.decision === 'reject' ? 'draft' : a.decision === 'publish' ? 'published' : 'approved', `${a.decision === 'reject' ? 'Returned' : a.decision === 'publish' ? 'Published' : 'Approved'} “${nameOf(m)}”`)
     })
     this.announce('reviews')
+  }
+  /** Continue editing without withdrawing the version that readers use. */
+  startDraft(who: Who, modelId: string, expected: string): void {
+    const m = this.repo.as('model', modelId)
+    if (!m || !this.access(who).can(m,'write')) throw new Refused(403,'You may not edit this model')
+    if (m.status !== expected || m.status === 'draft' || m.status === 'review' || this.openReview(modelId))
+      throw new Refused(409,'The status changed or there is an open review. Refresh the model and try again.')
+    if (m.lock && m.lock.userId !== who.id) throw new Refused(409,'This model is locked by another author')
+    this.setStatus(who,modelId,'draft','Started a new draft of “'+nameOf(m)+'”')
   }
   /** Publishes the current state without a review. */
   publish(who: Who, modelId: string): void {
     const m = this.repo.as('model', modelId)
     if (!m || !this.access(who).can(m, 'manage')) throw new Refused(403, 'Only people who manage this folder can publish')
     if (this.settings().fourEyes && m.status !== 'approved') throw new Refused(409, 'This database requires a review before publishing')
+    if (m.status === 'review' || this.openReview(modelId)) throw new Refused(409,'Finish the open review before publishing')
+    if (m.status === 'approved' || this.settings().fourEyes) {
+      const approved = this.store.get("SELECT version_id FROM reviews WHERE db_id=? AND model_id=? AND state='approved' ORDER BY decided_at DESC LIMIT 1", this.id,modelId)
+      if (approved || this.settings().fourEyes) this.requireReviewedContent(modelId,approved?.version_id)
+    }
     this.store.transaction(() => {
-      this.store.run("UPDATE reviews SET state = 'approved', decided_name = ?, decided_at = ? WHERE db_id = ? AND model_id = ? AND state = 'open'", who.name, Date.now(), this.id, modelId)
       this.putOnline(who, modelId)
       if (m.status !== 'published') this.setStatus(who, modelId, 'published', `Published “${nameOf(m)}”`)
     })
@@ -285,15 +369,28 @@ export class LiveDatabase {
     this.announce('portal')
   }
   /** Everything published that this person may read, as it was when it was published. */
-  portal(who: Who): { models: { id: string; at: number; user: string; number: number }[]; entities: Entity[] } {
+  portal(who: Who, focus?: string): { models: { id: string; at: number; user: string; number: number }[]; entities: Entity[] } {
     const access = this.access(who)
-    const rows = this.store.all('SELECT p.*, v.number, v.data FROM published p JOIN versions v ON v.id = p.version_id WHERE p.db_id = ?', this.id).filter(r => { const m = this.repo.as('model', r.model_id as string); return atLeast(access.folder(m?.groupId ?? (r.group_id as string)), 'read') })
+    const rows = this.store.all('SELECT p.*, v.number, v.data, v.links FROM published p JOIN versions v ON v.id = p.version_id WHERE p.db_id = ?', this.id).filter(r => { const m = this.repo.as('model', r.model_id as string); return atLeast(access.folder(m?.groupId ?? (r.group_id as string)), 'read') })
     const out = new Map<Id, Entity>()
     const models = new Set(rows.map(r => r.model_id as string))
-    // Later publications decide how shared definitions read.
-    for (const r of rows.sort((a, b) => (a.at as number) - (b.at as number))) for (const e of unpack<Entity[]>(r.data as Uint8Array)) if (e.kind !== 'model' || models.has(e.id)) out.set(e.id, e)
-    for (const e of this.repo.ofKind('group')) out.set(e.id, e)
-    for (const a of this.repo.ofKind('assign')) if (models.has(a.modelId) && out.has(a.ownerId)) out.set(a.id, a)
+    // The selected model wins when published diagrams share an object. Its absence
+    // of links is meaningful too. Never fill a missing snapshot from the live draft.
+    const links = new Map<Id, AssignEntity[]>()
+    rows.sort((a, b) => Number(a.model_id === focus) - Number(b.model_id === focus)
+      || (a.at as number) - (b.at as number) || (a.number as number) - (b.number as number))
+    for (const row of rows) {
+      const entities = unpack<Entity[]>(row.data as Uint8Array)
+      for (const e of entities) {
+        if (e.kind === 'assign') continue
+        if (e.kind === 'obj' || e.kind === 'cxn') links.set(e.id, [])
+        if (e.kind !== 'model' || models.has(e.id)) out.set(e.id, e)
+      }
+      const saved = row.links ? unpack<AssignEntity[]>(row.links as Uint8Array)
+        : entities.filter(e => e.kind === 'assign')
+      for (const a of saved) if (models.has(a.modelId)) links.get(a.ownerId)?.push(a)
+    }
+    for (const list of links.values()) for (const a of list) out.set(a.id, a)
     const repo = new Repo(out.values())
     return { models: rows.map(r => ({ id: r.model_id as string, at: r.at as number, user: r.user_name as string, number: r.number as number })), entities: [...project(repo, this.access(who, repo)).values()] }
   }

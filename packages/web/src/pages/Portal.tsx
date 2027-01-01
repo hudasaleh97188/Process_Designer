@@ -16,7 +16,13 @@ interface PortalData { name: string; models: { id: Id; at: number; user: string;
 /** What readers see: published models only, with search, steps and explanations. No editing tools. */
 export default function Portal({ id, modelId, me }: { id: string; modelId: Id | undefined; me: Me }) {
   const { locale } = usePrefs(), [data, setData] = useState<PortalData | undefined>(), [error, setError] = useState(''), [menu, setMenu] = useState(false)
-  useEffect(() => { api<PortalData>('GET', `/databases/${id}/portal`).then(setData, (e: Error) => setError(e.message)) }, [id])
+  useEffect(() => {
+    let active = true
+    setData(undefined)
+    api<PortalData>('GET', '/databases/'+id+'/portal'+(modelId ? '?model='+encodeURIComponent(modelId) : '')).then(
+      d => { if (active) setData(d) }, (e: Error) => { if (active) setError(e.message) })
+    return () => { active = false }
+  }, [id,modelId])
   const repo = useMemo(() => new Repo(data?.entities ?? []), [data])
   useEffect(() => { document.title = data ? `${modelId && repo.has(modelId) ? nameOf(repo.get(modelId), locale) : data.name} – Portal` : 'Portal' }, [data, modelId])
   if (error) return <div className="center-page"><Empty title={error}><Button kind="primary" onClick={() => go('/')}>All databases</Button></Empty></div>
