@@ -1,0 +1,51 @@
+name: Windows desktop
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run desktop:win
+      - run: npm run assistant:bench -- test-results/training
+      - name: Install and exercise the Windows application
+        shell: pwsh
+        run: |
+          $installer = (Get-ChildItem dist/Process-Designer-*-x64.exe).FullName
+          $hash = (Get-FileHash -Algorithm SHA256 -Path $installer).Hash.ToLowerInvariant()
+          "$hash  $(Split-Path $installer -Leaf)" | Set-Content -Encoding ascii "$installer.sha256"
+          $target = Join-Path $env:RUNNER_TEMP "DesignerTest"
+          $proc = Start-Process -FilePath $installer -ArgumentList @('/S',"/D=$target") -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "Installation failed" }
+          $env:PD_INSTALLED = Join-Path $target "app\Process Designer.exe"
+          if (!(Test-Path $env:PD_INSTALLED)) { throw "Application missing" }
+          if (!(Test-Path "$target/app/resources/practice.cjs")) { throw "Practice service missing" }
+          $proc = Start-Process -FilePath $installer -ArgumentList @('/S',"/D=$target") -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "In-place reinstall failed" }
+          $env:PD_STRESS = "1"
+          $env:PD_CASES = (Resolve-Path "test-results/training").Path
+          npm run desktop:test
+          if ($LASTEXITCODE -ne 0) { throw "Desktop tests failed" }
+          $uninstaller = (Get-ChildItem "$target/Uninstall*.exe").FullName
+          $proc = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "Uninstall failed" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Process-Designer-Windows-x64
+          path: |
+            dist/Process-Designer-*-x64.exe
+            dist/Process-Designer-*-x64.exe.sha256
+          if-no-files-found: error
